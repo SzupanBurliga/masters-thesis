@@ -109,6 +109,58 @@ def recovery_time(pts, scenario, t_end_attack, baseline_p95, step=10, factor=1.1
     return np.nan
 
 
+# ---- wykrywanie zakłóconych przebiegów (noc 19/20.11: epizody spadku RPS i skoków p95 niezależne od konfiguracji) ----
+DIST_RPS_FRAC = 0.95      # osiągnięty RPS w fazie pomiaru < 95% zadanego
+DIST_JUMP_FACTOR = 3.0    # p95 okna 10 s > max(3 x mediana p95 okien, mediana + 50 ms)
+# 50 ms dobrane empirycznie (20.11, 15 przebiegów C0 bez zastrzeżeń): najwyższe okno przekraczało w nich medianę
+# o 0,0-27,1 ms (GraphQL C0 powt. 1: 27,1 ms; REST: do 19,7 ms), w epizodzie (zmienność powt. 4) o 770,4 ms.
+# Przy +10 ms 4 z 15 czystych przebiegów dostałyby flagę.
+DIST_JUMP_MIN_MS = 50.0
+DIST_WIN = 10
+
+
+def disturbance(pts, meta, configs=None):
+    """Flaga zakłóconego przebiegu dla serii A ze stałym ruchem. Zwraca dict z kolumnami dist_*; dist_disturbed = None,
+    gdy kryterium nie dotyczy przebiegu (inna seria, rampa albo konfiguracja spoza `configs`, domyślnie env DIST_CONFIGS
+    lub "C0": lokalnie z TLS host jest nasycony, więc spadek RPS nie oznacza zakłócenia)."""
+    import os
+    configs = configs or os.environ.get("DIST_CONFIGS", "C0").split(",")
+    out = {"dist_disturbed": None, "dist_reason": "", "dist_rps_frac": np.nan, "dist_max_win_p95": np.nan, "dist_median_win_p95": np.nan}
+    params = meta["params"]
+    if meta["series"] != "seria_a" or meta.get("tag", "").endswith("_ramp") or meta["config"] not in configs:
+        return out
+    W, D = _secs(params.get("WARMUP")), _secs(params.get("DURATION"))
+    w = _window(pts, W, W + D, "measure")
+    if w.empty:
+        return out
+    frac = len(w) / D / float(meta["rate"])
+    good = w[w["ok"]]
+    win = ((good["t"] - W) // DIST_WIN).astype(int)
+    p95w = good.groupby(win)["ms"].apply(lambda x: np.percentile(x, 95))
+    med, mx = float(p95w.median()), float(p95w.max())
+    reasons = []
+    if frac < DIST_RPS_FRAC:
+        reasons.append(f"RPS {frac * 100:.1f}% zadanego")
+    if mx > max(DIST_JUMP_FACTOR * med, med + DIST_JUMP_MIN_MS):
+        reasons.append(f"skok p95 okna {mx:.1f} ms (mediana okien {med:.1f} ms)")
+    out.update(dist_disturbed=bool(reasons), dist_reason="; ".join(reasons), dist_rps_frac=frac,
+               dist_max_win_p95=mx, dist_median_win_p95=med)
+    return out
+
+
+DIST_GAP_S = 10.0  # odstęp między próbkami docker stats (co ~1-2 s) > 10 s = system zamrożony (np. uśpienie laptopa)
+
+
+def sample_gap(resources_path):
+    """Największy odstęp [s] między próbkami docker stats; NaN, gdy brak pliku. Przerwa > DIST_GAP_S unieważnia
+    przebieg każdej serii (20.11: uśpienie laptopa w trakcie przebiegu, przerwy 1782 s i 2981 s)."""
+    path = Path(resources_path)
+    if not path.exists():
+        return np.nan
+    ts = pd.read_csv(path, usecols=["ts"])["ts"].sort_values()
+    return float(ts.diff().max()) if len(ts) > 1 else np.nan
+
+
 def point_metrics(pts, meta):
     """Metryki z okien czasowych, zależnie od serii. Prefiksy: measure_ (A), base_/attack_/recover_ (B-D)."""
     series, params = meta["series"], meta["params"]
@@ -116,7 +168,9 @@ def point_metrics(pts, meta):
     if series == "seria_a":
         if meta.get("tag", "").endswith("_ramp"):
             return {}
-        return _stats(_window(pts, W, W + D, "measure"), "measure")
+        row = _stats(_window(pts, W, W + D, "measure"), "measure")
+        row.update(disturbance(pts, meta))
+        return row
     row = {}
     if series == "seria_b":
         base_end = _secs(params.get("LEGIT_ONLY"), B_DEFAULTS["LEGIT_ONLY"])
@@ -167,6 +221,10 @@ def load_series(results_dir, env, series):
         if pts is not None:
             row.update(point_metrics(pts, meta))
         row.update(_resources(Path(base + "_resources.csv")))
+        row["dist_sample_gap_s"] = sample_gap(base + "_resources.csv")
+        if np.isfinite(row["dist_sample_gap_s"]) and row["dist_sample_gap_s"] > DIST_GAP_S:
+            row["dist_disturbed"] = True
+            row["dist_reason"] = "; ".join(filter(None, [row.get("dist_reason", ""), f"przerwa w próbkach {row['dist_sample_gap_s']:.0f} s"]))
         rows.append(row)
     return pd.DataFrame(rows)
 

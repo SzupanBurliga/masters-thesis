@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from load import RESULTS, _secs, _stats, _window, load_points  # noqa: E402
+from load import RESULTS, _secs, _stats, _window, disturbance, load_points  # noqa: E402
 
 IFACES = ["rest", "graphql", "grpc"]
 CFGS = ["C0", "C2", "C4", "C5"]
@@ -56,6 +56,8 @@ def main(env="pilot"):
                "oom": meta["oom_killed"], "rps": st["m_n"] / D, "p50_ms": st["m_p50"], "p95_ms": st["m_p95"],
                "p99_ms": st["m_p99"], "err_pct": (1 - st["m_ok_share"]) * 100, "n": st["m_n"]}
         row.update(resources_window(Path(base + "_resources.csv"), start + W, start + W + D))
+        d = disturbance(pts, meta)
+        row["disturbed"], row["dist_reason"] = d["dist_disturbed"], d["dist_reason"]
         rows.append(row)
     df = pd.DataFrame(rows)
     # narzut względem C0 tego samego interfejsu i tego samego powtórzenia
@@ -69,12 +71,27 @@ def main(env="pilot"):
     df.to_csv(out / "pilot_summary.csv", index=False)
 
     fmt = lambda v, d=2: "—" if pd.isna(v) else f"{v:.{d}f}"  # noqa: E731
-    lines = ["| interfejs | konf. | powt. | zadany RPS | osiągnięty RPS | p50 [ms] | p95 [ms] | p99 [ms] | błędy [%] | CPU śr. [%] | CPU max [%] | RAM śr. [MiB] | RAM max [MiB] | p95 vs C0 [%] | CPU vs C0 [%] | CPU hosta śr./max [%] |",
-             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    dist_txt = lambda r: "nie dotyczy" if r.disturbed is None or pd.isna(r.disturbed) else ("TAK: " + r.dist_reason if r.disturbed else "nie")  # noqa: E731
+    lines = ["| interfejs | konf. | powt. | zadany RPS | osiągnięty RPS | p50 [ms] | p95 [ms] | p99 [ms] | błędy [%] | CPU śr. [%] | CPU max [%] | RAM śr. [MiB] | RAM max [MiB] | p95 vs C0 [%] | CPU vs C0 [%] | CPU hosta śr./max [%] | zakłócony |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for _, r in df.iterrows():
         lines.append(f"| {r.iface} | {r.config} | {r.rep} | {r.rate} | {fmt(r.rps, 1)} | {fmt(r.p50_ms)} | {fmt(r.p95_ms)} | {fmt(r.p99_ms)} | "
                      f"{fmt(r.err_pct, 3)} | {fmt(r.cpu_mean, 1)} | {fmt(r.cpu_max, 1)} | {fmt(r.mem_mean_mib, 1)} | {fmt(r.mem_max_mib, 1)} | "
-                     f"{'—' if r.config == 'C0' else fmt(r.p95_vs_C0_pct, 1)} | {'—' if r.config == 'C0' else fmt(r.cpu_vs_C0_pct, 1)} | {fmt(r.host_cpu_mean, 1)}/{fmt(r.host_cpu_max, 0)} |")
+                     f"{'—' if r.config == 'C0' else fmt(r.p95_vs_C0_pct, 1)} | {'—' if r.config == 'C0' else fmt(r.cpu_vs_C0_pct, 1)} | {fmt(r.host_cpu_mean, 1)}/{fmt(r.host_cpu_max, 0)} | {dist_txt(r)} |")
+    # mediana z powtórzeń bez przebiegów zakłóconych; narzut = mediana / mediana C0 tego interfejsu
+    ok = df[df["disturbed"] != True]  # noqa: E712
+    med = ok.groupby(["iface", "config"], observed=True).agg(n=("rep", "size"), rps=("rps", "median"), p50=("p50_ms", "median"),
+                                                           p95=("p95_ms", "median"), p99=("p99_ms", "median"), cpu=("cpu_mean", "median")).reset_index()
+    ndist = df.groupby(["iface", "config"], observed=True)["disturbed"].apply(lambda x: int((x == True).sum())).reset_index(name="nd")  # noqa: E712
+    med = med.merge(ndist, on=["iface", "config"])
+    c0 = med[med["config"] == "C0"].set_index("iface")
+    lines += ["", "Mediana z powtórzeń (bez przebiegów zakłóconych):", "",
+              "| interfejs | konf. | n | pominięte zakłócone | osiągnięty RPS | p50 [ms] | p95 [ms] | p99 [ms] | CPU śr. [%] | p95 vs C0 [%] | CPU vs C0 [%] |",
+              "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for _, r in med.iterrows():
+        b = c0.loc[r.iface] if r.iface in c0.index else None
+        vs = lambda col: "—" if r.config == "C0" or b is None else fmt((r[col] / b[col] - 1) * 100, 1)  # noqa: E731
+        lines.append(f"| {r.iface} | {r.config} | {r.n} | {r.nd} | {fmt(r.rps, 1)} | {fmt(r.p50)} | {fmt(r.p95)} | {fmt(r.p99)} | {fmt(r.cpu, 1)} | {vs('p95')} | {vs('cpu')} |")
     (out / "pilot_summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(f"\nPróbki docker stats w oknie pomiaru: min {df.res_samples.min()}, max {df.res_samples.max()}; "

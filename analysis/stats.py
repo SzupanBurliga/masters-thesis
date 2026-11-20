@@ -13,31 +13,34 @@ def bootstrap_ci(x, n=10000, alpha=0.05, seed=42):
     return np.percentile(means, [100 * alpha / 2, 100 * (1 - alpha / 2)])
 
 
-def summarize(df, metric):
-    """Średnia, odchylenie i 95% CI metryki dla każdej kombinacji (iface, op, config)."""
+def summarize(df, metric, exclude_disturbed=True):
+    """Mediana (raportowana), średnia, odchylenie i 95% CI średniej (bootstrap) dla każdej kombinacji (iface, op, config).
+    Przebiegi z flagą dist_disturbed (load.disturbance) są domyślnie pomijane; n_disturbed mówi, ile ich było."""
     rows = []
     for (iface, op, cfg), g in df.groupby(["iface", "op", "config"]):
-        v = g[metric].dropna()
+        dist = g["dist_disturbed"].eq(True) if "dist_disturbed" in g else pd.Series(False, index=g.index)
+        v = (g[~dist] if exclude_disturbed else g)[metric].dropna()
         if v.empty:
             continue
         lo, hi = bootstrap_ci(v) if len(v) > 1 else (v.iloc[0], v.iloc[0])
-        rows.append({"iface": iface, "op": op, "config": cfg, "n": len(v), "mean": v.mean(), "std": v.std(ddof=1) if len(v) > 1 else 0.0, "ci_lo": lo, "ci_hi": hi})
+        rows.append({"iface": iface, "op": op, "config": cfg, "n": len(v), "n_disturbed": int(dist.sum()),
+                     "median": v.median(), "mean": v.mean(), "std": v.std(ddof=1) if len(v) > 1 else 0.0, "ci_lo": lo, "ci_hi": hi})
     return pd.DataFrame(rows)
 
 
-def overhead(df, metric):
-    """Narzut % względem C0 oraz względem poprzedniej konfiguracji (kolejność C0..C5)."""
-    s = summarize(df, metric)
+def overhead(df, metric, stat="median"):
+    """Narzut % względem C0 oraz względem poprzedniej konfiguracji (kolejność C0..C5), domyślnie z median powtórzeń."""
+    s = summarize(df, metric).rename(columns={stat: "_v"})
     out = []
     for (iface, op), g in s.groupby(["iface", "op"]):
         g = g.set_index("config").reindex([c for c in ORDER if c in set(g["config"])])
-        base = g.loc["C0", "mean"] if "C0" in g.index else np.nan
+        base = g.loc["C0", "_v"] if "C0" in g.index else np.nan
         prev = None
         for cfg, r in g.iterrows():
-            out.append({"iface": iface, "op": op, "config": cfg, "mean": r["mean"],
-                        "vs_C0_pct": (r["mean"] / base - 1) * 100,
-                        "vs_prev_pct": (r["mean"] / prev - 1) * 100 if prev else np.nan})
-            prev = r["mean"]
+            out.append({"iface": iface, "op": op, "config": cfg, stat: r["_v"], "n": r["n"], "n_disturbed": r["n_disturbed"],
+                        "vs_C0_pct": (r["_v"] / base - 1) * 100,
+                        "vs_prev_pct": (r["_v"] / prev - 1) * 100 if prev else np.nan})
+            prev = r["_v"]
     return pd.DataFrame(out)
 
 
