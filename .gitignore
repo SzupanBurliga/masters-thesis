@@ -43,3 +43,12 @@ results/blocks_smoke/
 results/blocks_logs/*.log
 results/blocks_logs/*_console.txt
 results/blocks_smoke2/
+# GCP: surowe dane ignorowane; wersjonowane statusy, kolejność, punkty nasycenia i podsumowania
+results/gcp*/**
+!results/gcp*/*.txt
+!results/gcp*/*.env
+!results/gcp*/*.md
+!results/gcp*/*_summary.csv
+infra/gcp/gcp.env
+infra/gcp/tfplan
+.bench_commit

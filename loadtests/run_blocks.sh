@@ -8,22 +8,36 @@
 # - błąd przebiegu nie przerywa całości (wyjątek: kod 3 = błąd przygotowania, np. wygasłe tokeny -> stop);
 # - każdy blok ma osobny log results/blocks_logs/<blok>.log i status <blok>.tsv (dopisywane przy każdej sesji).
 #
-# Bloki: smoke, smoke2, pilot_bcd, pilot_bcd2, d_rate_cal, variability, variability_extra, pilot_a2_rep2, a1_tls
+# - przebieg zakłócony (analysis/check_run.py: w C0 osiągnięty RPS < 95% zadanego lub skok p95; przerwa w próbkach) jest
+#   odkładany do <seria>/disturbed/ i powtarzany najwyżej MAX_RETRY razy (loadtests/lib/runlib.sh); --no-check wyłącza;
+# - --reset-db: przed każdym blokiem z przebiegami do zrobienia baza od zera (loadtests/reset_db.sh);
+# - --rates PLIK: punkty nasycenia SAT_* (domyślnie loadtests/rates.env; na GCP loadtests/rates_gcp.env).
+#
+# Bloki: smoke, smoke2, pilot_bcd, pilot_bcd2, d_rate_cal, variability, variability_extra, pilot_a2_rep2, a1_tls,
+#        gcp_smoke, gcp_a1, gcp_a2, gcp_b_mini (GCP: infra/gcp/README.md; tryb dwóch maszyn przez SERVER=<IP serwera>)
 # Przykład: loadtests/run_blocks.sh --max-hours 2.5 --pause 15 pilot_bcd
 set -uo pipefail
 cd "$(dirname "$0")/.."
-source loadtests/rates.env
 
-MAX_HOURS=24; PAUSE=60; DRY=0; BLOCKS=()
+MAX_HOURS=24; PAUSE=60; DRY=0; CHECK=1; RESET_DB=0; BLOCKS=()
+RATES=${RATES:-loadtests/rates.env}
 while [ $# -gt 0 ]; do
   case "$1" in
     --max-hours) MAX_HOURS=$2; shift 2 ;;
     --pause) PAUSE=$2; shift 2 ;;
     --dry-run) DRY=1; shift ;;
-    -h|--help) sed -n 2,14p "$0"; exit 0 ;;
+    --no-check) CHECK=0; shift ;;
+    --reset-db) RESET_DB=1; shift ;;
+    --rates) RATES=$2; shift 2 ;;
+    -h|--help) sed -n 2,21p "$0"; exit 0 ;;
     *) BLOCKS+=("$1"); shift ;;
   esac
 done
+[ -f "$RATES" ] || { echo "brak pliku $RATES" >&2; exit 2; }
+source "$RATES"
+source loadtests/lib/runlib.sh
+GCP_ENV=${GCP_ENV:-gcp}
+GEN_CPU_LIMIT=${GEN_CPU_LIMIT:-60}  # gcp_smoke: 90. percentyl CPU generatora (vmstat co 5 s) musi być < tego progu
 [ ${#BLOCKS[@]} -gt 0 ] || { echo "podaj co najmniej jeden blok (--help)" >&2; exit 2; }
 OVERHEAD_S=${OVERHEAD_S:-30}
 T0=$(date +%s)
@@ -142,8 +156,86 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
           "env CFG=C2 IFACES=$i OPS=$o REPS=$r PAUSE=0 loadtests/run_a1_calibration.sh local_db3cpu"
       done; done; done ;;
 
+    # ---------------- GCP (dwie maszyny: generator + serwer; SERVER=<IP wewnętrzny serwera>) ----------------
+    gcp_smoke) # działanie środowiska: 3 interfejsy w C5 (TLS, JWT, walidacja, limity), krótko, 200 RPS;
+      # obciążenie generatora: REST O1 w C0 i C2 (TLS po stronie k6) przy GEN_TEST_RATE (domyślnie sufit rampy A1 O1).
+      # Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT%, inaczej stop (gate_gencpu niżej).
+      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-8000}}
+      for i in rest graphql grpc; do
+        add "results/$e/seria_a/${i}_O1_C5_1" $((45 + OVERHEAD_S)) "$(exp_cmd "$e" seria_a "$i" O1 C5 1 200 WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const)"
+      done
+      for c in C0 C2; do
+        add "results/$e/seria_a/rest_O1gen_${c}_1" $((75 + OVERHEAD_S)) \
+          "$(exp_cmd "$e" seria_a rest O1 "$c" 1 "$gr" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O1gen)"
+      done ;;
+
+    gcp_a1) # A1 na GCP: rampy jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX w A1_O1_RAMP, O3 do A1_O3_MAX w A1_O3_RAMP;
+      # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs
+      local e=$GCP_ENV r c o i max ramp
+      for r in 1 2; do for c in C0 C2; do for o in O1 O3; do for i in rest graphql grpc; do
+        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-8000}; ramp=${A1_O1_RAMP:-12m}; else max=${A1_O3_MAX:-4000}; ramp=${A1_O3_RAMP:-6m}; fi
+        [[ "$ramp" =~ ^[0-9]+m$ ]] || { echo "A1_*_RAMP podawaj w minutach (np. 12m)" >&2; return 1; }
+        add "results/$e/seria_a/${i}_${o}_ramp_${c}_${r}" $(( ${ramp%m} * 60 + OVERHEAD_S )) \
+          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")"
+      done; done; done; done ;;
+
+    gcp_a2) # A2 na GCP: 70% SAT (z $RATES, czyli A1 na GCP), A2_CFGS (domyślnie C0 C2 C3 C4 C5; C1 pominięte jak w
+      # run_matrix.sh), 3 interfejsy x O1/O3 x A2_REPS (3); fazy 30 s + A2_DURATION (180 s) + 30 s.
+      # Kolejność losowana w obrębie powtórzenia (ziarno 20261204), zapisana w results/<env>/order_a2_<cfg>.txt.
+      need_sat || return 1
+      local e=$GCP_ENV cfgs=${A2_CFGS:-C0 C2 C3 C4 C5} reps=${A2_REPS:-3} dur=${A2_DURATION:-180s} ord n r i o c
+      [[ "$dur" =~ ^[0-9]+s$ ]] || { echo "A2_DURATION podawaj w sekundach (np. 180s)" >&2; return 1; }
+      ord="results/$e/order_a2_${cfgs// /}.txt"; mkdir -p "results/$e"
+      [ -s "$ord" ] || python3 -I -c "
+import random, sys
+cfgs, reps = sys.argv[1].split(), int(sys.argv[2])
+rng = random.Random(20261204)
+print('# seed=20261204; kolejność losowana w obrębie powtórzenia: nr rep iface op cfg')
+n = 0
+for r in range(1, reps + 1):
+    runs = [(i, o, c) for i in ('rest', 'graphql', 'grpc') for o in ('O1', 'O3') for c in cfgs]
+    rng.shuffle(runs)
+    for i, o, c in runs:
+        n += 1; print(n, r, i, o, c)" "$cfgs" "$reps" > "$ord"
+      while read -r n r i o c; do
+        add "results/$e/seria_a/${i}_${o}_${c}_${r}" $((60 + ${dur%s} + OVERHEAD_S)) \
+          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" "$(pct "$(sat "$i" "$o")" 70)" WARMUP=30s DURATION="$dur" COOLDOWN=30s MODE=const)"
+      done < <(grep -v '^#' "$ord") ;;
+
+    gcp_b_mini) # mini seria B: 1 wariant (B_OP x B_MULT nasycenia, domyślnie O3 x5), C0/C4/C5, 2 powtórzenia, 3 interfejsy;
+      # legalni 30% SAT; oś czasu skrócona: B_LEGIT_ONLY 60 s, B_ATTACK_DUR 120 s, B_RECOVER 90 s (pełna: 120/300/180)
+      need_sat || return 1
+      local e=$GCP_ENV op=${B_OP:-O3} mult=${B_MULT:-5} lo=${B_LEGIT_ONLY:-60} ad=${B_ATTACK_DUR:-120} rc=${B_RECOVER:-90} r i c s
+      for r in 1 2; do for i in rest graphql grpc; do for c in C0 C4 C5; do
+        s=$(sat "$i" "$op")
+        add "results/$e/seria_b/${i}_${op}_x${mult}_${c}_${r}" $((lo + ad + rc + OVERHEAD_S)) \
+          "$(exp_cmd "$e" seria_b "$i" "$op" "$c" "$r" "$(pct "$s" 30)" TAG="${op}_x${mult}" LEGIT_RATE="$(pct "$s" 30)" ATTACK_RATE=$((s * mult)) LEGIT_ONLY="$lo" ATTACK_DUR="$ad" RECOVER="$rc")"
+      done; done; done ;;
+
     *) echo "nieznany blok: $1" >&2; return 1 ;;
   esac
+}
+
+need_sat() { # wszystkie SAT_<IFACE>_<OP> ustawione w $RATES (A2 i B na GCP wymagają kalibracji A1 na GCP)
+  local i o v miss=""
+  for i in REST GRAPHQL GRPC; do for o in O1 O3; do v="SAT_${i}_${o}"; [[ "${!v:-}" =~ ^[0-9]+$ ]] || miss+=" $v"; done; done
+  [ -z "$miss" ] && return 0
+  echo "brak punktów nasycenia w $RATES:$miss (najpierw gcp_a1, potem loadtests/make_rates.sh)" >&2; return 1
+}
+
+block_check() { # czy sprawdzać zakłócenia w bloku (gcp_smoke celowo przeciąża serwer, więc spadek RPS nie jest zakłóceniem)
+  [ "$CHECK" = 1 ] && [ "$1" != gcp_smoke ]
+}
+
+gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LIMIT we wszystkich przebiegach bloku
+  local k m p bad=0
+  for k in "${!RUN_OUT[@]}"; do
+    m="${RUN_OUT[$k]}_meta.json"; [ -f "$m" ] || continue
+    p=$(jq -r '.gen_cpu_busy_p90 // "null"' "$m")
+    printf "   CPU generatora %-45s p90=%s%% max=%s%%\n" "${RUN_OUT[$k]#results/}" "$p" "$(jq -r '.gen_cpu_busy_max // "null"' "$m")"
+    if [ "$p" = null ] || (( p >= GEN_CPU_LIMIT )); then bad=1; fi
+  done
+  return $bad
 }
 
 done_run() { grep -qs '"k6_exit":0' "$1_meta.json"; }
@@ -169,29 +261,64 @@ for B in "${BLOCKS[@]}"; do
   fi
   [ -s "$ST" ] || printf "czas\tprzebieg\tstatus\tkod\tczas_s\tszac_s\n" > "$ST"
   echo "$(date '+%F %T') sesja start (limit do $(fmt_t "$DEADLINE")) $msg" >> "$LOG"
+  if [ "$RESET_DB" = 1 ] && [ "$todo" -gt 0 ]; then
+    if ! loadtests/reset_db.sh 2>&1 | tee -a "$LOG"; then
+      echo "reset bazy nie powiódł się — zatrzymuję wszystko" | tee -a "$LOG"; RC_ALL=3; break
+    fi
+  fi
   for k in "${!RUN_OUT[@]}"; do
     [ "$STOP" = 1 ] && break 2
     out=${RUN_OUT[$k]}; est=${RUN_EST[$k]}; name=${out#results/}
     if done_run "$out"; then continue; fi
-    now=$(date +%s)
-    if (( now + est > DEADLINE )); then
-      echo "$(date '+%F %T') POMINIĘTY (nie zmieści się: szac. ${est}s, zostało $((DEADLINE - now))s) $name" | tee -a "$LOG"
-      printf "%s\t%s\tPOMINIĘTY_CZAS\t-\t-\t%s\n" "$(date -Iseconds)" "$name" "$est" >> "$ST"
-      continue
-    fi
-    echo "$(date '+%F %T') START $name (szac. ${est}s)" | tee -a "$LOG"
-    t=$(date +%s)
-    bash -c "${RUN_CMD[$k]}" >> "$LOG" 2>&1
-    rc=$?
-    dt=$(( $(date +%s) - t ))
-    if [ "$rc" = 0 ] && done_run "$out"; then status=OK; elif [ "$rc" = 130 ] || [ "$STOP" = 1 ]; then status=PRZERWANY; else status=BŁĄD; fi
-    echo "$(date '+%F %T') $status (kod $rc, ${dt}s) $name" | tee -a "$LOG"
-    printf "%s\t%s\t%s\t%s\t%s\t%s\n" "$(date -Iseconds)" "$name" "$status" "$rc" "$dt" "$est" >> "$ST"
-    [ "$status" = PRZERWANY ] && break 2
-    if [ "$rc" = 3 ]; then echo "kod 3 = błąd przygotowania (np. tokeny) — zatrzymuję wszystko" | tee -a "$LOG"; break 2; fi
+    try=0; status=""; rc=0
+    while :; do
+      now=$(date +%s)
+      if (( now + est > DEADLINE )); then
+        echo "$(date '+%F %T') POMINIĘTY (nie zmieści się: szac. ${est}s, zostało $((DEADLINE - now))s) $name" | tee -a "$LOG"
+        printf "%s\t%s\tPOMINIĘTY_CZAS\t-\t-\t%s\n" "$(date -Iseconds)" "$name" "$est" >> "$ST"
+        break
+      fi
+      echo "$(date '+%F %T') START $name (szac. ${est}s)$( ((try)) && echo " ponowienie $try/$MAX_RETRY")" | tee -a "$LOG"
+      t=$(date +%s)
+      bash -c "${RUN_CMD[$k]}" >> "$LOG" 2>&1
+      rc=$?
+      dt=$(( $(date +%s) - t ))
+      if [ "$rc" = 0 ] && done_run "$out"; then status=OK; elif [ "$rc" = 130 ] || [ "$STOP" = 1 ]; then status=PRZERWANY; else status=BŁĄD; fi
+      if [ "$status" = OK ] && block_check "$B"; then
+        check_disturbed "$out" >> "$LOG" 2>&1; crc=$?
+        if [ "$crc" = 4 ]; then
+          if (( try < MAX_RETRY )) && (( $(date +%s) + PAUSE + est <= DEADLINE )); then
+            status=ZAKŁÓCONY_PONAWIAM
+          else
+            status=OK_ZAKŁÓCONY  # zostaje z flagą w _check.json
+          fi
+        fi
+      fi
+      echo "$(date '+%F %T') $status (kod $rc, ${dt}s) $name" | tee -a "$LOG"
+      printf "%s\t%s\t%s\t%s\t%s\t%s\n" "$(date -Iseconds)" "$name" "$status" "$rc" "$dt" "$est" >> "$ST"
+      if [ "$status" = ZAKŁÓCONY_PONAWIAM ]; then
+        try=$((try + 1)); park_run "$out" "$try"
+        echo "$(date -Iseconds) ZAKŁÓCONY, ponawiam (próba $try/${MAX_RETRY}): $out" >> "$(dirname "$out")/../disturbed.txt"
+        sleep "$PAUSE" & wait $!
+        [ "$STOP" = 1 ] && break 3
+        continue
+      fi
+      [ "$status" = OK_ZAKŁÓCONY ] && echo "$(date -Iseconds) ZAKŁÓCONY, zostaje z flagą: $out" >> "$(dirname "$out")/../disturbed.txt"
+      break
+    done
+    [ "${status:-}" = PRZERWANY ] && break 2
+    if [ "${rc:-0}" = 3 ]; then echo "kod 3 = błąd przygotowania (np. tokeny, ssh) — zatrzymuję wszystko" | tee -a "$LOG"; RC_ALL=3; break 2; fi
     [ "$STOP" = 1 ] && break 2
     sleep "$PAUSE" & wait $!
   done
   echo "$(date '+%F %T') sesja koniec bloku $B" >> "$LOG"
+  if [ "$B" = gcp_smoke ]; then
+    if gate_gencpu | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ]; then
+      echo "bramka CPU generatora: OK (p90 < ${GEN_CPU_LIMIT}%)" | tee -a "$LOG"
+    else
+      echo "bramka CPU generatora: NIE (p90 >= ${GEN_CPU_LIMIT}% albo brak danych) — zatrzymuję kolejne bloki" | tee -a "$LOG"; RC_ALL=4; break
+    fi
+  fi
 done
 echo "koniec $(date '+%F %T')"
+exit "${RC_ALL:-0}"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # run_matrix.sh <env> <seria_a1|seria_a2|seria_b|seria_c|seria_d>
 # Iteruje po macierzy serii (tryb 2 miesięcy) i POMIJA przebiegi zakończone poprawnie (_meta.json z k6_exit 0).
-# Poziomy RPS bierze z loadtests/rates.env (plik wypełniany po wyznaczeniu nasycenia: SAT_<IFACE>_<OP>=rps).
+# Poziomy RPS bierze z $RATES, domyślnie loadtests/rates.env (plik wypełniany po wyznaczeniu nasycenia: SAT_<IFACE>_<OP>=rps).
 set -uo pipefail
 cd "$(dirname "$0")/.."
 ENVNAME=${1:?env}; WHICH=${2:?seria}
@@ -9,19 +9,12 @@ REPS=${REPS:-3}      # A2 i B
 REPS_C=${REPS_C:-2}  # seria C (kolejność cięć p. 3: 3 -> 2)
 REPS_D=${REPS_D:-2}  # seria D
 export PG_CPUS=${PG_CPUS:-3}  # kalibracja w rates.env dotyczy Postgresa z 3 CPU
-[ -f loadtests/rates.env ] && source loadtests/rates.env
+RATES=${RATES:-loadtests/rates.env}  # na GCP: RATES=loadtests/rates_gcp.env
+[ -f "$RATES" ] && source "$RATES"
 IFACES=(rest graphql grpc)
 sat() { local v="SAT_${1^^}_${2}"; echo "${!v:-200}"; }   # domyślnie 200 RPS do czasu kalibracji
-# Wykrywanie zakłóconych przebiegów po każdym przebiegu (analysis/check_run.py): spadek RPS / skok p95 w serii A ze stałym
-# ruchem w konfiguracjach DIST_CONFIGS (domyślnie C0) oraz przerwa w próbkach docker stats > 10 s w każdej serii. Zakłócony przebieg trafia do <seria>/disturbed/
-# z dopiskiem _tryN i jest powtarzany najwyżej MAX_RETRY razy; jeśli nadal zakłócony, zostaje z flagą (_check.json).
-MAX_RETRY=${MAX_RETRY:-2}
-PY=${PY:-$HOME/venv-thesis/bin/python}
-SUFFIXES=(.json _meta.json _points.csv.gz _k6.log _resources.csv _pg_resources.csv _hostcpu.txt _gencpu.txt _seed.txt _check.json _pg.log)
-park() { # przenosi pliki przebiegu $1 do disturbed/ z dopiskiem _try$2
-  local f=$1 n=$2 d; d="$(dirname "$f")/disturbed"; mkdir -p "$d"
-  for x in "${SUFFIXES[@]}"; do [ -e "${f}${x}" ] && mv "${f}${x}" "${d}/$(basename "$f")_try${n}${x}"; done
-}
+# Wykrywanie i ponawianie zakłóconych przebiegów: loadtests/lib/runlib.sh (check_disturbed, park_run, MAX_RETRY).
+source loadtests/lib/runlib.sh
 run() { # series iface op cfg rep rate  (zmienne TAG itd. w środowisku)
   local series=$1 iface=$2 op=$3 cfg=$4 rep=$5 rate=$6 tag=${TAG:-$3}
   local f="results/${ENVNAME}/${series}/${iface}_${tag}_${cfg}_${rep}" try=0 rc
@@ -31,13 +24,12 @@ run() { # series iface op cfg rep rate  (zmienne TAG itd. w środowisku)
     if ! loadtests/run_experiment.sh "$ENVNAME" "$series" "$iface" "$op" "$cfg" "$rep" "$rate"; then
       echo "BŁĄD: $f" >> "results/${ENVNAME}/failed.txt"; break
     fi
-    if [ ! -x "$PY" ]; then echo "UWAGA: brak $PY — pomijam sprawdzenie zakłóceń $f" >&2; break; fi
-    "$PY" analysis/check_run.py "$f"; rc=$?
+    check_disturbed "$f"; rc=$?
     [ "$rc" = 4 ] || break
     if (( try >= MAX_RETRY )); then
       echo "$(date -Iseconds) ZAKŁÓCONY po ${MAX_RETRY} ponowieniach, zostaje z flagą: $f" | tee -a "results/${ENVNAME}/disturbed.txt"; break
     fi
-    try=$((try + 1)); park "$f" "$try"
+    try=$((try + 1)); park_run "$f" "$try"
     echo "$(date -Iseconds) ZAKŁÓCONY, ponawiam (próba $try/${MAX_RETRY}): $f" | tee -a "results/${ENVNAME}/disturbed.txt"
     echo "pauza ${PAUSE:-600}s przed ponowieniem"; sleep "${PAUSE:-600}"
   done
