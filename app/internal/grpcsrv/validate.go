@@ -3,9 +3,11 @@ package grpcsrv
 import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	"thesis/app/internal/domain"
 	"thesis/app/internal/grpcsrv/pb"
+	"thesis/app/internal/security"
 )
 
 var statuses = map[string]bool{"": true, "NEW": true, "PAID": true, "SHIPPED": true, "CANCELLED": true}
@@ -21,9 +23,15 @@ func checkLimit(l int32) error {
 	return nil
 }
 
-// Validator zwraca funkcję walidującą: pola (validation) oraz długość repeated (complexity).
-func Validator(validation, complexity bool, maxArray int) func(any) error {
+// Validator zwraca funkcję walidującą: pola (validation) oraz głębokość wiadomości i długość repeated
+// (complexity; odpowiednik security.CheckJSON w REST, te same limity MAX_JSON_DEPTH i MAX_ARRAY_LEN).
+func Validator(validation, complexity bool, maxArray, maxDepth int) func(any) error {
 	return func(req any) error {
+		if complexity {
+			if m, ok := req.(proto.Message); ok && security.CheckProtoDepth(m.ProtoReflect(), maxDepth) != nil {
+				return invalid("message too deep")
+			}
+		}
 		switch r := req.(type) {
 		case *pb.GetUserRequest:
 			if validation && r.Id <= 0 {

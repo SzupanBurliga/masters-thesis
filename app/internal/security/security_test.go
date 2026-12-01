@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"thesis/app/internal/grpcsrv/pb"
 )
 
 func ok() http.Handler {
@@ -87,5 +89,20 @@ func TestCheckJSON(t *testing.T) {
 	arr := "[" + strings.Repeat("1,", 200) + "1]"
 	if err := CheckJSON([]byte(arr), 8, 100); err == nil {
 		t.Error("tablica 201 elementów powinna być odrzucona")
+	}
+}
+
+func TestCheckProtoDepthStringNotNested(t *testing.T) {
+	// zwykły tekst w polu string nie jest liczony jako zagnieżdżenie
+	m := (&pb.ListOrdersRequest{Status: "NEW", Limit: 1}).ProtoReflect()
+	if err := CheckProtoDepth(m, 1); err != nil {
+		t.Fatalf("płaska wiadomość odrzucona: %v", err)
+	}
+	o := (&pb.CreateOrderRequest{UserId: 1, Items: []*pb.NewItem{{ProductId: 1, Quantity: 1}}}).ProtoReflect()
+	if err := CheckProtoDepth(o, 1); err == nil {
+		t.Fatal("pole wiadomości (głębokość 2) przy limicie 1 nie zostało odrzucone")
+	}
+	if err := CheckProtoDepth(o, 2); err != nil {
+		t.Fatalf("głębokość 2 przy limicie 2 odrzucona: %v", err)
 	}
 }

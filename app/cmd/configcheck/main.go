@@ -22,6 +22,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/protowire"
 
 	"thesis/app/internal/grpcsrv/pb"
 )
@@ -166,11 +167,18 @@ func grpcCaller(useTLS bool) caller {
 			// duże pole tekstowe w żądaniu bez skutków ubocznych w bazie
 			_, err = cl.ListOrders(ctx, &pb.ListOrdersRequest{Status: strings.Repeat("a", size), Limit: 1}, grpc.MaxCallSendMsgSize(16<<20))
 		case deep:
+			// złożoność w gRPC: (1) za długa tablica repeated, (2) wiadomość zagnieżdżona głębiej niż
+			// MAX_JSON_DEPTH (pole spoza schematu, jak "x" w REST). "invalid" tylko gdy oba odrzucone.
 			items := make([]*pb.NewItem, 1000)
 			for i := range items {
 				items[i] = &pb.NewItem{ProductId: 1, Quantity: 1}
 			}
 			_, err = cl.CreateOrder(ctx, &pb.CreateOrderRequest{UserId: 1, Items: items})
+			if status.Code(err) == codes.InvalidArgument {
+				r := &pb.CreateOrderRequest{UserId: 1, Items: items[:1]}
+				r.ProtoReflect().SetUnknown(nestedUnknown(40))
+				_, err = cl.CreateOrder(ctx, r)
+			}
 		default:
 			_, err = cl.GetUser(ctx, &pb.GetUserRequest{Id: 1})
 		}
@@ -192,4 +200,13 @@ func grpcCaller(useTLS bool) caller {
 		}
 		return "other"
 	}
+}
+
+// nestedUnknown: pole nieznane (nr 15) zagnieżdżone levels razy (format wire).
+func nestedUnknown(levels int) []byte {
+	b := protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 1)
+	for i := 0; i < levels; i++ {
+		b = protowire.AppendBytes(protowire.AppendTag(nil, 15, protowire.BytesType), b)
+	}
+	return b
 }

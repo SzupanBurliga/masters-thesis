@@ -108,7 +108,7 @@ func Options(cfg config.Config) []grpc.ServerOption {
 		chain = append(chain, security.RateLimitInterceptor(security.NewLimiters(cfg.RateLimitRPS, cfg.RateLimitBurst)))
 	}
 	if cfg.Validation || cfg.Complexity {
-		chain = append(chain, security.ValidationInterceptor(Validator(cfg.Validation, cfg.Complexity, cfg.MaxArrayLen)))
+		chain = append(chain, security.ValidationInterceptor(Validator(cfg.Validation, cfg.Complexity, cfg.MaxArrayLen, cfg.MaxJSONDepth)))
 	}
 	opts := []grpc.ServerOption{grpc.ChainUnaryInterceptor(chain...)}
 	if cfg.Validation {
