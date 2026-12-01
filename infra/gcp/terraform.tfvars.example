@@ -1,0 +1,7 @@
+# cp terraform.tfvars.example terraform.tfvars   (terraform.tfvars jest w .gitignore)
+project_id      = "moj-projekt-pomiary"
+billing_account = "000000-000000-000000"
+region          = "europe-west1"
+zone            = "europe-west1-b"   # wynik pick_zone.sh
+# provisioning_model = "STANDARD"     # awaryjnie, gdy brak maszyn spot
+# budget_currency    = "PLN"          # waluta konta rozliczeniowego
