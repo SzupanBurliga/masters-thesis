@@ -160,7 +160,7 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
     gcp_smoke) # działanie środowiska: 3 interfejsy w C5 (TLS, JWT, walidacja, limity), krótko, 200 RPS;
       # obciążenie generatora: REST O1 w C0 i C2 (TLS po stronie k6) przy GEN_TEST_RATE (domyślnie sufit rampy A1 O1).
       # Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT%, inaczej stop (gate_gencpu niżej).
-      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-8000}}
+      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-12000}}
       for i in rest graphql grpc; do
         add "results/$e/seria_a/${i}_O1_C5_1" $((45 + OVERHEAD_S)) "$(exp_cmd "$e" seria_a "$i" O1 C5 1 200 WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const)"
       done
@@ -169,23 +169,25 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
           "$(exp_cmd "$e" seria_a rest O1 "$c" 1 "$gr" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O1gen)"
       done ;;
 
-    gcp_a1) # A1 na GCP: rampy jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX w A1_O1_RAMP, O3 do A1_O3_MAX w A1_O3_RAMP;
+    gcp_a1) # A1 na GCP: nachylenie jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX (12000) w A1_O1_RAMP (18m; lokalnie
+      # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (4000) w A1_O3_RAMP (6m);
       # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs
       local e=$GCP_ENV r c o i max ramp
       for r in 1 2; do for c in C0 C2; do for o in O1 O3; do for i in rest graphql grpc; do
-        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-8000}; ramp=${A1_O1_RAMP:-12m}; else max=${A1_O3_MAX:-4000}; ramp=${A1_O3_RAMP:-6m}; fi
+        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; else max=${A1_O3_MAX:-4000}; ramp=${A1_O3_RAMP:-6m}; fi
         [[ "$ramp" =~ ^[0-9]+m$ ]] || { echo "A1_*_RAMP podawaj w minutach (np. 12m)" >&2; return 1; }
         add "results/$e/seria_a/${i}_${o}_ramp_${c}_${r}" $(( ${ramp%m} * 60 + OVERHEAD_S )) \
           "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")"
       done; done; done; done ;;
 
-    gcp_a2) # A2 na GCP: 70% SAT (z $RATES, czyli A1 na GCP), A2_CFGS (domyślnie C0 C2 C3 C4 C5; C1 pominięte jak w
-      # run_matrix.sh), 3 interfejsy x O1/O3 x A2_REPS (3); fazy 30 s + A2_DURATION (180 s) + 30 s.
-      # Kolejność losowana w obrębie powtórzenia (ziarno 20261204), zapisana w results/<env>/order_a2_<cfg>.txt.
+    gcp_a2) # A2 na GCP (jakość docelowa): 70% SAT (z $RATES, czyli A1 na GCP), A2_CFGS (C0 C1 C2 C3 C4 C5),
+      # 3 interfejsy x O1/O3 x A2_REPS (5); fazy 30 s + A2_DURATION (300 s) + 30 s.
+      # Kolejność losowana w obrębie powtórzenia (ziarno 20261204), zapisana w results/<env>/order_a2_<cfg>_r<N>.txt.
+      # A2_ONLY_REPS="1 2" ogranicza blok do wybranych powtórzeń (podział na sesje < 12 h; kolejność z tego samego pliku).
       need_sat || return 1
-      local e=$GCP_ENV cfgs=${A2_CFGS:-C0 C2 C3 C4 C5} reps=${A2_REPS:-3} dur=${A2_DURATION:-180s} ord n r i o c
+      local e=$GCP_ENV cfgs=${A2_CFGS:-C0 C1 C2 C3 C4 C5} reps=${A2_REPS:-5} dur=${A2_DURATION:-300s} only=${A2_ONLY_REPS:-} ord n r i o c
       [[ "$dur" =~ ^[0-9]+s$ ]] || { echo "A2_DURATION podawaj w sekundach (np. 180s)" >&2; return 1; }
-      ord="results/$e/order_a2_${cfgs// /}.txt"; mkdir -p "results/$e"
+      ord="results/$e/order_a2_${cfgs// /}_r${reps}.txt"; mkdir -p "results/$e"
       [ -s "$ord" ] || python3 -I -c "
 import random, sys
 cfgs, reps = sys.argv[1].split(), int(sys.argv[2])
@@ -198,6 +200,7 @@ for r in range(1, reps + 1):
     for i, o, c in runs:
         n += 1; print(n, r, i, o, c)" "$cfgs" "$reps" > "$ord"
       while read -r n r i o c; do
+        [ -z "$only" ] || [[ " $only " == *" $r "* ]] || continue
         add "results/$e/seria_a/${i}_${o}_${c}_${r}" $((60 + ${dur%s} + OVERHEAD_S)) \
           "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" "$(pct "$(sat "$i" "$o")" 70)" WARMUP=30s DURATION="$dur" COOLDOWN=30s MODE=const)"
       done < <(grep -v '^#' "$ord") ;;

@@ -40,6 +40,14 @@ RATES_ARG=loadtests/rates.env; [ -f loadtests/rates_gcp.env ] && RATES_ARG=loadt
 for b in "${BLOCKS[@]}"; do
   case "$b" in gcp_a2|gcp_b_mini) [ -f loadtests/rates_gcp.env ] || { echo "$b wymaga loadtests/rates_gcp.env (po gcp_a1: infra/gcp/gcp_fetch.sh)" >&2; exit 2; } ;; esac
 done
+# A2 w jakości docelowej tylko z zamrożonego kodu: HEAD = tag A2_TAG (v1.0-a2) i czyste drzewo (commit w _meta.json
+# wskazuje wtedy dokładnie wersję z tagu); wyłączenie kontroli: A2_TAG_CHECK=0
+if [[ " ${BLOCKS[*]} " == *" gcp_a2 "* ]] && [ "${A2_TAG_CHECK:-1}" = 1 ]; then
+  A2_TAG=${A2_TAG:-v1.0-a2}
+  [ "$(git rev-parse HEAD)" = "$(git rev-parse -q --verify "$A2_TAG^{commit}" || true)" ] \
+    || { echo "gcp_a2: HEAD nie jest tagiem $A2_TAG (git tag -a $A2_TAG -m '...' po commicie rates_gcp.env)" >&2; exit 2; }
+  [ -z "$(git status --porcelain)" ] || { echo "gcp_a2: niezatwierdzone zmiany w drzewie (git status) — A2 tylko z czystego $A2_TAG" >&2; exit 2; }
+fi
 env "${SETS[@]}" GCP_ENV=gcpcheck loadtests/run_blocks.sh --dry-run --rates "$RATES_ARG" "${BLOCKS[@]}" >/dev/null || { echo "błąd definicji bloków" >&2; exit 2; }
 rm -rf results/gcpcheck results/gcpcheck_smoke
 [ -f loadtests/tokens.json ] || { echo "brak loadtests/tokens.json (make tokens)" >&2; exit 2; }

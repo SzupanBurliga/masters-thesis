@@ -55,40 +55,61 @@ Zmiany w `loadtests/` (działają też lokalnie, bez zmian zachowania przy pusty
 `reset_db.sh` (baza od zera + seed + kontrola liczności), `make_rates.sh` (SAT z A1),
 `lib/runlib.sh` (wspólne z `run_matrix.sh`), `wait_ready.sh` (`WAIT_HOST`).
 
-## 3. Plan testów na piątek
+## 3. Plan testów (od piątku)
 
-Dwie sesje, bo (1) A2 i mini B potrzebują punktów nasycenia z A1 **na GCP** (inne CPU niż laptop), a (2) jedna sesja
-musi się zmieścić w 12 h (`max-run-duration`). Czasy z szacunków `run_blocks.sh --dry-run` z narzutem 45 s na przebieg
-(lokalnie mierzone 13–15 s, na dwóch maszynach dochodzi ssh i seed przez sieć, więc szacunek jest z zapasem) i pauzą 45 s.
+Pięć sesji, każda < 11 h (`--max-hours 11`; twardy limit maszyn to 12 h `max-run-duration`). Powody podziału:
+A2 i mini B potrzebują punktów nasycenia z A1 **na GCP** (inne CPU niż laptop); A2 w jakości docelowej (180 przebiegów
+× 6 min) to ~22,5 h, więc dzieli się po pełnych powtórzeniach (`A2_ONLY_REPS`): każda sesja zawiera komplet konfiguracji,
+interfejsów i operacji w kolejności losowanej w obrębie powtórzenia. Mini B to osobna sesja.
+Czasy: `run_blocks.sh --dry-run` z narzutem 45 s na przebieg (lokalnie mierzone 13–15 s, na dwóch maszynach dochodzi ssh
+i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie + rezerwa na ponowienia zakłóconych.
 
-| sesja | blok | przebiegi | czas |
+| sesja | zawartość | przebiegi | czas |
 |---|---|---|---|
 | 1 | przygotowanie (start, sync, budowa obrazów, venv) | – | ~20 min |
-| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C0/C2 przy 8000 RPS (60 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 5 | ~12 min |
-| 1 | `gcp_a1`: rampy (O1 do 8000/12 min, O3 do 4000/6 min) × C0, C2 × 3 interfejsy × 2 powt. | 24 | ~4,2 h |
-| 1 | `make_rates.sh` → `results/gcp/rates_gcp.env` | – | 1 min |
-| | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `cp results/gcp/rates_gcp.env loadtests/rates_gcp.env`, commit | | |
-| 2 | `gcp_a2`: 70% SAT, C0 C2 C3 C4 C5 × 3 interfejsy × O1/O3 × 3 powt., 30 s + 180 s + 30 s, kolejność losowana w powt. | 90 | ~8,3 h |
-| 2 | ponowienia zakłóconych (C0: RPS < 95% zadanego / skok p95), do 2 na przebieg | ~2–4 | ~0,2 h |
-| 2 | `gcp_b_mini`: O3 × 5 SAT, legalni 30% SAT, C0/C4/C5 × 3 interfejsy × 2 powt., oś 60/120/90 s | 18 | ~1,8 h |
-| | **razem** | 137 | **~4,7 h + ~10,4 h ≈ 15 h** |
+| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C0/C2 przy 12 000 RPS (60 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 5 | ~12 min |
+| 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 4000 RPS / 6 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~5,4 h |
+| | **sesja 1 razem** | 29 | **~5,9 h** |
+| | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `rates_gcp.env` do repo, commit, tag `v1.0-a2` | | |
+| 2 | `gcp_a2` powt. 1–2: 70% SAT, C0–C5 × 3 interfejsy × O1/O3, fazy 30 + 300 + 30 s | 72 | **~9,3 h** |
+| 3 | `gcp_a2` powt. 3–4 | 72 | **~9,3 h** |
+| 4 | `gcp_a2` powt. 5 | 36 | **~4,7 h** |
+| 5 | `gcp_b_mini`: O3 × 5 SAT, legalni 30% SAT, C0/C4/C5 × 3 interfejsy × 2 powt., oś 60/120/90 s | 18 | **~1,9 h** |
+| | **razem** | 227 | **~31 h** |
 
 ```bash
-infra/gcp/gcp_run.sh gcp_smoke gcp_a1          # sesja 1 (~4,7 h); laptop może spać
-infra/gcp/gcp_fetch.sh                          # po zakończeniu: wyniki + rates_gcp.env do przejrzenia
-cp results/gcp/rates_gcp.env loadtests/rates_gcp.env && git add loadtests/rates_gcp.env && git commit -m "rates_gcp.env"
-infra/gcp/gcp_run.sh gcp_a2 gcp_b_mini          # sesja 2 (~10,4 h; --max-hours 11 pilnuje limitu 12 h)
+infra/gcp/gcp_run.sh gcp_smoke gcp_a1                          # sesja 1 (~5,9 h); laptop może spać
+infra/gcp/gcp_fetch.sh                                          # wyniki + results/gcp/rates_gcp.env do przejrzenia
+cp results/gcp/rates_gcp.env loadtests/rates_gcp.env
+git add loadtests/rates_gcp.env && git commit -m "rates_gcp.env: punkty nasycenia A1 na GCP"
+git tag -a v1.0-a2 -m "kod zamrożony dla A2 na GCP"           # gcp_run.sh odmówi gcp_a2 bez tego tagu na HEAD
+infra/gcp/gcp_run.sh --set A2_ONLY_REPS="1 2" gcp_a2            # sesja 2 (~9,3 h)
+infra/gcp/gcp_run.sh --set A2_ONLY_REPS="3 4" gcp_a2            # sesja 3 (~9,3 h)
+infra/gcp/gcp_run.sh --set A2_ONLY_REPS="5" gcp_a2              # sesja 4 (~4,7 h)
+infra/gcp/gcp_run.sh gcp_b_mini                                 # sesja 5 (~1,9 h)
 ```
 
-Decyzje przyjęte w kodzie (zmiana zmiennymi, bez edycji):
-- **A2 bez C1** (`A2_CFGS="C0 C2 C3 C4 C5"`), jak w `run_matrix.sh` (TLS i JWT razem w C2). Z C1: `A2_CFGS="C0 C1 C2 C3 C4 C5"`,
-  108 przebiegów, ok. +1,6 h, więc sesja 2 nie zmieści się w 11 h i mini B trzeba dokończyć osobno.
+Sesje 4 i 5 można połączyć (`--set A2_ONLY_REPS="5" gcp_a2 gcp_b_mini`, ~6,5 h): oszczędza jedno przygotowanie (~10 min).
+
+**Skąd maszyny biorą kod:** wyłącznie z laptopa. `gcp_run.sh` pakuje pliki śledzone przez git + nowe nieignorowane
+(bez `results/`) i wysyła je przez `gcloud compute ssh`; tokeny JWT i klucz TLS osobno (`gcloud compute scp`). Nic nie jest
+klonowane z GitHuba (z GitHuba pobierana jest tylko binarka k6 w `startup.sh`), więc `git push` nie jest potrzebny.
+Commit (i liczba niezatwierdzonych zmian) trafia do `.bench_commit`, a z niego do `_meta.json` każdego przebiegu.
+Tag `v1.0-a2` jest lokalny; `gcp_run.sh` przy bloku `gcp_a2` wymaga, żeby HEAD był dokładnie tym tagiem i drzewo było
+czyste (wyłączenie: `A2_TAG_CHECK=0`).
+
+Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.sh --set ZMIENNA=WARTOŚĆ`, wielokrotnie):
+- **A1 O1 do 12 000 RPS w 18 min.** Lokalnie REST O1 i gRPC O1 ograniczał wspólny host (aplikacja zajmowała 129% i 155%
+  z 200%), więc na osobnym generatorze aplikacja może przenieść więcej niż 8000.
+- **A1 O3 zostaje przy 4000 RPS w 6 min.** Lokalnie najwyższe nasycenie O3 to REST: 2231–2385 RPS, a szczyt rampy to
+  2618–2654 RPS. Ogranicza je CPU bazy (288% z 300%), a ten limit jest na GCP taki sam. gRPC O3 nasycał się przy
+  1534–1727 RPS (baza 206–227%, host 91%), GraphQL O3 przy 1071–1101 RPS (CPU aplikacji). Sufit 4000 to ok. 1,7× najwyższego
+  wyniku. 6000 kosztowałoby +12 × 3 min ≈ 0,6 h bez spodziewanego zysku. Gdyby O3 jednak się nie nasycił,
+  `make_rates.sh` to wykryje, a powtórka samej O3 trwa ~1,5 h.
+- **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
 - **Wariant mini B: O3 × 5** (`B_OP`, `B_MULT`). To najsłabszy z trzech wariantów macierzy, a więc jedyny o realnej
   szansie, że generator go zrealizuje. Oś czasu skrócona do 60/120/90 s (`B_LEGIT_ONLY`, `B_ATTACK_DUR`, `B_RECOVER`; pełna to 120/300/180).
-- **Sufity ramp A1 jak lokalnie** (`A1_O1_MAX=8000`, `A1_O1_RAMP=12m`, `A1_O3_MAX=4000`, `A1_O3_RAMP=6m`), czyli to samo
-  nachylenie. Jeśli któryś interfejs nie nasyci się do sufitu, `make_rates.sh` nie zapisze pliku (zob. Ryzyka).
-- Każdą z tych zmiennych zmienisz bez edycji kodu: `gcp_run.sh --set A2_CFGS="C0 C1 C2 C3 C4 C5" ...`
-  (opcja wielokrotna). Ich skutki (czasy faz, rampa, sufit, siła ataku) zapisuje `_meta.json` każdego przebiegu.
+- Skutki zmiennych (czasy faz, rampa, sufit, siła ataku) zapisuje `_meta.json` każdego przebiegu.
 
 Wznowienie po przerwaniu spot, po błędzie albo po limicie czasu: **to samo polecenie `gcp_run.sh`**. Gotowe przebiegi
 (`_meta.json` z `k6_exit 0`) są pomijane, przerwany przebieg jest robiony od nowa, a przed blokiem baza jest znowu resetowana.
@@ -151,18 +172,22 @@ GCS Standard 0,000027397 $/GiB-h (~0,02 $/GiB-mies.); transfer do internetu (pob
 po pierwszym bezpłatnym 1 GiB/mies. (tabela domyślnego regionu na stronie cennika).
 Ceny spot GCP mogą się zmieniać (najwyżej raz na 30 dni): przed piątkiem warto zerknąć jeszcze raz.
 
-Szacunek dla planu z p. 3 (15,1 h pracy obu maszyn; dyski 7 dni od `apply` do `teardown`; ~4–5 GB wyników):
+Szacunek dla planu z p. 3 (31,2 h pracy obu maszyn; dyski 12 dni od `apply` do `teardown`; ~9 GB wyników):
 
-| | europe-west1 spot | europe-west1 na żądanie | europe-west4 spot | europe-west4 na żądanie |
+| sesja | godziny | europe-west1 spot | europe-west1 na żądanie | europe-west4 spot |
 |---|---|---|---|---|
-| sesja 1 (4,7 h) | 6,88 zł | 30,42 zł | 10,75 zł | 30,45 zł |
-| sesja 2 (10,4 h) | 15,23 zł | 67,32 zł | 23,80 zł | 67,37 zł |
-| dyski 7 dni + GCS + transfer | 7,8 zł | 7,8 zł | 8,4 zł | 8,4 zł |
-| **razem** | **≈ 30 zł** | **≈ 105 zł** | **≈ 43 zł** | **≈ 106 zł** |
+| 1: smoke + A1 | 5,9 | 8,68 zł | 38,39 zł | 13,57 zł |
+| 2: A2 powt. 1–2 | 9,3 | 13,62 zł | 60,20 zł | 21,28 zł |
+| 3: A2 powt. 3–4 | 9,3 | 13,62 zł | 60,20 zł | 21,28 zł |
+| 4: A2 powt. 5 | 4,7 | 6,93 zł | 30,62 zł | 10,82 zł |
+| 5: mini B | 1,9 | 2,84 zł | 12,57 zł | 4,44 zł |
+| dyski 12 dni + GCS + pobranie ~9 GB | – | 13,87 zł | 13,87 zł | 14,83 zł |
+| **razem** | **31,2** | **≈ 60 zł** | **≈ 216 zł** | **≈ 86 zł** |
 
-Przerwanie spot kosztuje dodatkowo bieżący przebieg (≤ 12 min) i ok. 5 min ponownego przygotowania. Budżet z alarmami
-20/50/80 zł obejmuje cały projekt: alarm 20 zł zadziała w trakcie sesji 2 przy spot (to oczekiwane), a 50 zł sygnalizuje,
-że coś zostało włączone za długo. **Budżet tylko ostrzega, nie zatrzymuje maszyn.**
+Przerwanie spot kosztuje dodatkowo bieżący przebieg (≤ 18 min) i ok. 10 min ponownego przygotowania. Budżet z alarmami
+20/50/80 zł obejmuje cały projekt: przy spot w europe-west1 alarm 20 zł zadziała w sesji 2, a 50 zł w sesji 4 lub 5 (to
+oczekiwane). 80 zł oznacza, że coś działało za długo albo kampania idzie na żądanie (wtedy podnieś `budget_alerts`).
+**Budżet tylko ostrzega, nie zatrzymuje maszyn.**
 
 ## 6. Ryzyka
 
@@ -177,16 +202,17 @@ Przerwanie spot kosztuje dodatkowo bieżący przebieg (≤ 12 min) i ok. 5 min p
    staje w nocy na kilka godzin. Gotowe przebiegi zostają.
 3. **Limity CPU.** Bez podniesienia `CPUS_ALL_REGIONS` (często 32) i `N2_CPUS` start się nie uda. Wniosek złóż od razu
    po założeniu projektu. Konta próbne nie dostaną spot ani wyższych limitów.
-4. **A1 może się nie nasycić do 8000 RPS.** Lokalnie REST O1 i gRPC O1 ograniczał wspólny host. Na osobnym generatorze
-   aplikacja (2 CPU) może przenieść więcej. `make_rates.sh` wtedy nie zapisze `rates_gcp.env`, a trzeba powtórzyć A1 dla
-   tej operacji z wyższym sufitem (np. `A1_O1_MAX=12000 A1_O1_RAMP=18m`, +6 min na przebieg O1). Ramp A1 nie ma w bramce
+4. **A1 może się nie nasycić do sufitu** (O1 12 000, O3 4000). `make_rates.sh` wtedy nie zapisze `rates_gcp.env`, a A1 dla
+   tej operacji trzeba powtórzyć z wyższym sufitem (np. `--set A1_O1_MAX=16000 --set A1_O1_RAMP=24m`) w nowym katalogu
+   wyników albo po przeniesieniu starych przebiegów. Ramp A1 nie ma w bramce
    CPU generatora, ale CPU generatora jest w `_meta.json` każdego przebiegu, a kontroler na końcu wypisuje przebiegi z p90 ≥ 60%.
-5. **Bramka CPU generatora mierzy 8000 RPS w REST O1** (`GEN_TEST_RATE`). B mini przy O3 × 5 SAT może wymagać więcej
-   (np. 5 × ~2000 = 10 000 RPS O3, trzy zapytania). Jeśli generator nie nadąży, będzie to widać w `gen_cpu_busy_p90` i w
+5. **Bramka CPU generatora mierzy 12 000 RPS w REST O1** (`GEN_TEST_RATE`). B mini przy O3 × 5 SAT może wymagać więcej
+   (np. 5 × ~2300 = 11 500 RPS O3). Jeśli generator nie nadąży, będzie to widać w `gen_cpu_busy_p90` i w
    stosunku zrealizowanych żądań napastnika.
 6. **Zmienność między maszynami.** Po zatrzymaniu i starcie maszyna może trafić na inny host fizyczny (ten sam typ CPU
-   dzięki `min_cpu_platform`). Dlatego sesja 2 (A2) wykonuje się w całości po jednym starcie, z kolejnością losowaną w
-   obrębie powtórzenia, a SAT pochodzą z tego samego środowiska.
+   dzięki `min_cpu_platform`). A2 jest podzielone po pełnych powtórzeniach (każde z kompletem konfiguracji w kolejności
+   losowanej), więc różnica między sesjami trafia do zmienności między powtórzeniami, a nie do różnic między konfiguracjami.
+   Sesję przebiegu wyznacza `start` w `_meta.json` (i `results/gcp/controller_status.txt`).
 7. **Waluta budżetu.** `budget_currency` musi być walutą konta rozliczeniowego, inaczej `apply` zgłosi błąd budżetu.
 8. **Nie testowane w chmurze.** Tryb dwóch maszyn sprawdziłem lokalnie przez atrapę `ssh` (ten sam host): przebiegi
    REST C0 i gRPC C2 (TLS + JWT), reset bazy, bramka CPU i ponawianie zakłóconego przebiegu. `terraform validate`
