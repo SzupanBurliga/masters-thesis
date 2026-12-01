@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"log"
 	"net"
 
@@ -29,10 +30,12 @@ func main() {
 
 	opts := grpcsrv.Options(cfg)
 	if cfg.TLS {
-		creds, err := credentials.NewServerTLSFromFile(cfg.CertFile, cfg.KeyFile)
+		// TLS 1.3 jako minimum, tak jak REST i GraphQL (serve.HTTP); NewServerTLSFromFile dopuszczałby TLS 1.2.
+		cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 		if err != nil {
 			log.Fatal(err)
 		}
+		creds := credentials.NewTLS(&tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13})
 		opts = append(opts, grpc.Creds(creds))
 	}
 	s := grpc.NewServer(opts...)
