@@ -3,6 +3,8 @@
 COMPOSE = docker compose -f infra/docker-compose.yml
 # ważność tokenów JWT (cmd/tokens ma domyślnie 24h, a run_experiment.sh wymaga >= 48h zapasu)
 TOKENS_TTL ?= 2160h
+# liczba tokenów legalnych: rate limit (C4/C5) liczony jest na token; A2 do 0,7*12000 = 8400 req/s -> 21 req/s na token
+TOKENS_N ?= 400
 
 up:
 	$(COMPOSE) up -d postgres
@@ -29,7 +31,7 @@ certs:
 	infra/certs/gen.sh
 
 tokens:
-	cd app && go run ./cmd/tokens -n 100 -ttl $(TOKENS_TTL) -out ../loadtests/tokens.json
+	cd app && go run ./cmd/tokens -n $(TOKENS_N) -ttl $(TOKENS_TTL) -out ../loadtests/tokens.json
 
 fmt:
 	cd app && gofmt -l -w .

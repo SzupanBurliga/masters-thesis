@@ -13,7 +13,7 @@ import (
 )
 
 func main() {
-	n := flag.Int("n", 100, "liczba tożsamości legalnych")
+	n := flag.Int("n", 400, "liczba tożsamości legalnych")
 	out := flag.String("out", "loadtests/tokens.json", "plik wyjściowy")
 	ttl := flag.Duration("ttl", 24*time.Hour, "ważność tokenów")
 	flag.Parse()

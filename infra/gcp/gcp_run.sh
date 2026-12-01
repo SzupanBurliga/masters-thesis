@@ -51,6 +51,9 @@ fi
 env "${SETS[@]}" GCP_ENV=gcpcheck loadtests/run_blocks.sh --dry-run --rates "$RATES_ARG" "${BLOCKS[@]}" >/dev/null || { echo "błąd definicji bloków" >&2; exit 2; }
 rm -rf results/gcpcheck results/gcpcheck_smoke
 [ -f loadtests/tokens.json ] || { echo "brak loadtests/tokens.json (make tokens)" >&2; exit 2; }
+# rate limit na token: najwyższy planowany ruch A2 to 0,7*12000 = 8400 req/s, przy <= 50 req/s na token potrzeba >= 168 tokenów
+NTOK=$(jq '.legit | length' loadtests/tokens.json)
+(( NTOK >= ${TOKENS_MIN:-168} )) || { echo "loadtests/tokens.json: $NTOK tokenów legalnych, potrzeba >= ${TOKENS_MIN:-168} (make tokens)" >&2; exit 2; }
 [ -f infra/certs/server.key ] || { echo "brak infra/certs/server.key (make certs)" >&2; exit 2; }
 
 HANDOFF=0

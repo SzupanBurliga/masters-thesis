@@ -66,6 +66,22 @@ if (( TOKEN_EXP - $(date +%s) < TOKEN_MIN_LEFT )); then
   echo "      Wygeneruj nowe: make tokens TOKENS_TTL=<np. 2160h>  (z tym samym JWT_SECRET co serwer)" >&2
   exit 3
 fi
+# Rate limit (C4/C5) działa na token (sub z JWT), a k6 rozkłada legalny ruch po wszystkich tokenach z tokens.json.
+# Za mało tokenów = legalny ruch sam trafia w limit (429) i mierzymy limit zamiast narzutu. Próg: TOKEN_MAX_RPS req/s na token.
+if [ "$RATELIMIT_ENABLED" = true ]; then
+  # domyślne wartości jak w skryptach k6 (LEGIT_RATE, BG_RATE: 50; MODE=ramp: MAXRATE 2000)
+  case "$SERIES" in
+    seria_a) if [ "${MODE:-const}" = ramp ]; then LEGIT_RPS=${MAXRATE:-2000}; else LEGIT_RPS=$RATE; fi ;;
+    seria_b) LEGIT_RPS=${LEGIT_RATE:-50} ;;
+    *) LEGIT_RPS=${BG_RATE:-50} ;;
+  esac
+  NTOK=$(jq '.legit | length' loadtests/tokens.json)
+  if (( LEGIT_RPS > NTOK * ${TOKEN_MAX_RPS:-50} )); then
+    echo "BŁĄD: $LEGIT_RPS req/s legalnych na $NTOK tokenów = $((LEGIT_RPS / NTOK)) req/s na token (> ${TOKEN_MAX_RPS:-50})." >&2
+    echo "      Wygeneruj więcej tokenów: make tokens TOKENS_N=<n>" >&2
+    exit 3
+  fi
+fi
 if [ -n "$SERVER" ] && ! srv true; then echo "BŁĄD: brak połączenia ssh z serwerem $SERVER" >&2; exit 3; fi
 mkdir -p bin && (cd app && go build -o ../bin/seed ./cmd/seed)
 
