@@ -64,12 +64,14 @@ VM_PID=""
 cleanup() {
   [ -n "$VM_PID" ] && kill "$VM_PID" 2>/dev/null
   loadtests/export_resources.sh stop "$CTR" "${OUT}_resources.csv" 2>/dev/null || true
+  loadtests/export_resources.sh stop infra-postgres-1 "${OUT}_pg_resources.csv" 2>/dev/null || true
 }
 trap cleanup EXIT
 trap 'echo "przerwano: ${OUT}" >&2; exit 130' INT TERM
 
 # 5-8: rozgrzewka/pomiar/wystygnięcie realizuje k6 (fazy zdefiniowane w skrypcie serii)
 loadtests/export_resources.sh start "$CTR" "${OUT}_resources.csv"
+loadtests/export_resources.sh start infra-postgres-1 "${OUT}_pg_resources.csv"   # CPU/RAM bazy (limit PG_CPUS)
 # CPU całego hosta (na laptopie host = generator k6 + kontenery), co VMSTAT_INTERVAL s, format jak w A1
 vmstat -t "${VMSTAT_INTERVAL:-5}" > "${OUT}_hostcpu.txt" & VM_PID=$!
 START=$(date -Iseconds)
@@ -88,6 +90,7 @@ K6RC=$?
 set -e
 END=$(date -Iseconds)
 loadtests/export_resources.sh stop "$CTR" "${OUT}_resources.csv"
+loadtests/export_resources.sh stop infra-postgres-1 "${OUT}_pg_resources.csv"
 kill "$VM_PID" 2>/dev/null; VM_PID=""
 # zajętość CPU hosta (100 - id) z vmstat; pierwsza linia danych (średnia od startu systemu) pominięta
 read -r HOSTCPU_MEAN HOSTCPU_MAX < <(awk 'NR>3 && NF>=15 && $15 ~ /^[0-9]+$/ {b=100-$15; s+=b; n++; if (b>m) m=b}
@@ -105,6 +108,8 @@ cat > "${OUT}_meta.json" <<JSON
  "host_cpu_busy_mean":${HOSTCPU_MEAN},"host_cpu_busy_max":${HOSTCPU_MAX}}
 JSON
 
+# log Postgresa z tego przebiegu (kontener powstaje od nowa w kroku 1, więc log obejmuje tylko ten przebieg)
+docker logs infra-postgres-1 > "${OUT}_pg.log" 2>&1 || true
 $DC --profile "$IFACE" down >/dev/null 2>&1 || true
 [ "$K6RC" -eq 0 ] || { echo "k6 zakończył się kodem $K6RC (przebieg: ${OUT})" >&2; exit "$K6RC"; }
 echo "OK ${OUT}"

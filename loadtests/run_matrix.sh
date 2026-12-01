@@ -17,7 +17,7 @@ sat() { local v="SAT_${1^^}_${2}"; echo "${!v:-200}"; }   # domyślnie 200 RPS d
 # z dopiskiem _tryN i jest powtarzany najwyżej MAX_RETRY razy; jeśli nadal zakłócony, zostaje z flagą (_check.json).
 MAX_RETRY=${MAX_RETRY:-2}
 PY=${PY:-$HOME/venv-thesis/bin/python}
-SUFFIXES=(.json _meta.json _points.csv.gz _k6.log _resources.csv _pg_resources.csv _hostcpu.txt _gencpu.txt _seed.txt _check.json)
+SUFFIXES=(.json _meta.json _points.csv.gz _k6.log _resources.csv _pg_resources.csv _hostcpu.txt _gencpu.txt _seed.txt _check.json _pg.log)
 park() { # przenosi pliki przebiegu $1 do disturbed/ z dopiskiem _try$2
   local f=$1 n=$2 d; d="$(dirname "$f")/disturbed"; mkdir -p "$d"
   for x in "${SUFFIXES[@]}"; do [ -e "${f}${x}" ] && mv "${f}${x}" "${d}/$(basename "$f")_try${n}${x}"; done
