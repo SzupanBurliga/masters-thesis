@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 ENVNAME=${1:?env}; OUTF=${2:-loadtests/rates_${ENVNAME}.env}
 PY=${PY:-$HOME/venv-thesis/bin/python}
 for op in O1 O3; do "$PY" analysis/saturation.py "$ENVNAME" seria_a "${op}_ramp" C0 > "results/${ENVNAME}/saturation_${op}_C0.txt"; done
-"$PY" -I - "$ENVNAME" "$OUTF" "$(git rev-parse --short HEAD 2>/dev/null || sed -n 1p .bench_commit 2>/dev/null || echo none)" <<'PY'
+source loadtests/lib/runlib.sh; bench_commit  # COMMIT: z git lub z .bench_commit (kopia bez .git na GCP)
+"$PY" -I - "$ENVNAME" "$OUTF" "${COMMIT:0:7}" <<'PY'
 import sys, math
 from pathlib import Path
 import pandas as pd

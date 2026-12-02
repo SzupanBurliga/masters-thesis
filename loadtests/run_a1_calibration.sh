@@ -16,7 +16,8 @@ DC="docker compose -f infra/docker-compose.yml"
 OUTDIR=results/${ENVNAME}/seria_a; mkdir -p "$OUTDIR"
 # config.txt opisuje kalibrację C0 (wersjonowany); inne konfiguracje dopisują się do config_<CFG>.txt
 CONF=results/${ENVNAME}/config.txt; [ "$CFG" = C0 ] || CONF=results/${ENVNAME}/config_${CFG}.txt
-echo "CFG=${CFG} PG_CPUS=${PG_CPUS} app_cpus=2 data=$(date -Iseconds) commit=$(git rev-parse --short HEAD) ifaces=${IFACES// /,} ops=${OPS// /,} reps=${REPS// /,}" >> "$CONF"
+source loadtests/lib/runlib.sh; bench_commit  # COMMIT: z git lub z .bench_commit (kopia bez .git)
+echo "CFG=${CFG} PG_CPUS=${PG_CPUS} app_cpus=2 data=$(date -Iseconds) commit=${COMMIT:0:7} ifaces=${IFACES// /,} ops=${OPS// /,} reps=${REPS// /,}" >> "$CONF"
 
 $DC up -d --force-recreate postgres >/dev/null
 for _ in $(seq 30); do [ "$($DC ps -q postgres | xargs docker inspect -f '{{.State.Health.Status}}')" = healthy ] && break; sleep 2; done
