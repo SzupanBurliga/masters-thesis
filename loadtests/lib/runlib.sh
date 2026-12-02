@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Wspólne funkcje orkiestracji (source z run_matrix.sh i run_blocks.sh): odkładanie zakłóconych przebiegów.
+# Wspólne funkcje orkiestracji (source z run_matrix.sh, run_blocks.sh i run_experiment.sh): odkładanie zakłóconych
+# przebiegów, wersja kodu do _meta.json.
 # Przebieg zakłócony (analysis/check_run.py, kod 4) trafia do <seria>/disturbed/ z dopiskiem _tryN, a skrypt wywołujący
 # powtarza go najwyżej MAX_RETRY razy. Kryteria: osiągnięty RPS < 95% zadanego lub skok p95 w serii A ze stałym ruchem
 # w konfiguracjach DIST_CONFIGS (domyślnie C0) oraz przerwa w próbkach docker stats > 10 s w każdej serii.
@@ -16,4 +17,15 @@ park_run() { # park_run <wynik_bez_rozszerzenia> <nr_próby>: przenosi pliki prz
 check_disturbed() { # check_disturbed <wynik>: 0 = w porządku / nie dotyczy, 4 = zakłócony, 5 = brak Pythona, inne = błąd
   if [ ! -x "$PY" ]; then echo "UWAGA: brak $PY — pomijam sprawdzenie zakłóceń $1" >&2; return 5; fi
   "$PY" analysis/check_run.py "$1"
+}
+
+bench_commit() { # ustawia COMMIT i DIRTY: z git, a w kopii bez .git (maszyny GCP) z .bench_commit (gcp_run.sh)
+  # Bez .git `git status` zwraca 128, a przy set -e + pipefail przerywało to run_experiment.sh przed zapisem
+  # _meta.json (smoke GCP 2 XII 2026). Działa przy set -euo pipefail w każdym przypadku; test: loadtests/tests/test_runlib.sh
+  if git rev-parse HEAD >/dev/null 2>&1; then
+    COMMIT=$(git rev-parse HEAD); DIRTY=$(git status --porcelain | wc -l)
+  else
+    COMMIT=$(sed -n 1p .bench_commit 2>/dev/null || true); DIRTY=$(sed -n 2p .bench_commit 2>/dev/null || true)
+    COMMIT=${COMMIT:-none}; DIRTY=${DIRTY:-unknown}
+  fi
 }

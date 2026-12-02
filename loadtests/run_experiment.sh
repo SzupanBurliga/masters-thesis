@@ -18,6 +18,7 @@ WARMUP=${WARMUP:-120s}; DURATION=${DURATION:-600s}; COOLDOWN=${COOLDOWN:-120s}
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
+source loadtests/lib/runlib.sh
 
 case "$CFG" in
   C0) FL=(false false false false false) ;;
@@ -158,9 +159,8 @@ read -r GENCPU_MEAN GENCPU_MAX GENCPU_P90 < <(cpu_stats "${OUT}_gencpu.txt")
 # 9-10: metadane i flagi zdarzeń (OOM, restart)
 OOM=$(srv "$DC --profile $IFACE ps -q app-${IFACE} | xargs -r docker inspect -f '{{.State.OOMKilled}}'" 2>/dev/null || echo unknown)
 RESTARTS=$(srv "$DC --profile $IFACE ps -q app-${IFACE} | xargs -r docker inspect -f '{{.RestartCount}}'" 2>/dev/null || echo unknown)
-# commit: z git, a na maszynach w chmurze (kopia bez .git) z pliku .bench_commit zapisanego przy synchronizacji
-COMMIT=$(git rev-parse HEAD 2>/dev/null || sed -n 1p .bench_commit 2>/dev/null || echo none)
-DIRTY=$(git status --porcelain 2>/dev/null | wc -l); git rev-parse HEAD >/dev/null 2>&1 || DIRTY=$(sed -n 2p .bench_commit 2>/dev/null || echo unknown)
+# commit: z git, a na maszynach w chmurze (kopia bez .git) z pliku .bench_commit (lib/runlib.sh)
+bench_commit
 cat > "${OUT}_meta.json" <<JSON
 {"env":"${ENVNAME}","series":"${SERIES}","iface":"${IFACE}","op":"${OP}","tag":"${TAG}","config":"${CFG}","rep":${REP},"rate":${RATE},
  "flags":{"TLS":${TLS_ENABLED},"AUTH":${AUTH_ENABLED},"VALIDATION":${VALIDATION_ENABLED},"RATELIMIT":${RATELIMIT_ENABLED},"COMPLEXITY":${COMPLEXITY_ENABLED}},

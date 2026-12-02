@@ -18,8 +18,10 @@ build:
 seed:
 	cd app && go run ./cmd/seed
 
+# Go (testy zgodności equiv wymagają bazy: make up, bez niej są pomijane) + testy skryptów powłoki
 test:
 	cd app && go test ./...
+	loadtests/tests/run.sh
 
 proto:
 	cd app && protoc --proto_path=api --go_out=. --go_opt=module=thesis/app --go-grpc_out=. --go-grpc_opt=module=thesis/app api/service.proto
