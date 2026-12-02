@@ -246,7 +246,7 @@ gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LI
   return $bad
 }
 
-done_run() { grep -qs '"k6_exit":0' "$1_meta.json"; }
+# done_run: lib/runlib.sh
 
 gate_complete() { # bramka po gcp_smoke: każdy przebieg bloku zakończony OK (w tej sesji) i z _meta.json z k6_exit 0
   local k bad=0 b

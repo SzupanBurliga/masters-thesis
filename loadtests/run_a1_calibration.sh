@@ -25,7 +25,7 @@ for _ in $(seq 30); do [ "$($DC ps -q postgres | xargs docker inspect -f '{{.Sta
 for rep in $REPS; do for op in $OPS; do for iface in $IFACES; do
   case $op in O1) MAXRATE=8000; RAMP=12m;; O3) MAXRATE=4000; RAMP=6m;; esac
   out="${OUTDIR}/${iface}_${op}_ramp_${CFG}_${rep}"
-  grep -qs '"k6_exit":0' "${out}_meta.json" && { echo "pomijam $out"; continue; }
+  done_run "$out" && { echo "pomijam $out"; continue; }
   MODE=ramp RAMP=$RAMP MAXRATE=$MAXRATE WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${op}_ramp" \
     loadtests/run_experiment.sh "$ENVNAME" seria_a "$iface" "$op" "$CFG" "$rep" 100 || echo "BŁĄD: $out" >> "results/${ENVNAME}/failed.txt"
   sleep "$PAUSE"

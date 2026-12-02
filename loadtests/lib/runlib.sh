@@ -14,6 +14,12 @@ park_run() { # park_run <wynik_bez_rozszerzenia> <nr_próby>: przenosi pliki prz
   return 0
 }
 
+done_run() { # done_run <wynik_bez_rozszerzenia>: 0 = przebieg gotowy (_meta.json z k6_exit 0), inaczej do zrobienia od nowa.
+  # Sam .json / _points.csv.gz nie wystarcza: k6 zapisuje je także po przerwaniu, a run_experiment.sh mógł paść po k6
+  # (np. kod 128 przed _meta.json, smoke GCP 2 XII 2026). Wspólne dla run_blocks.sh, run_matrix.sh, run_a1_calibration.sh.
+  grep -qs '"k6_exit":0[,}]' "$1_meta.json"
+}
+
 check_disturbed() { # check_disturbed <wynik>: 0 = w porządku / nie dotyczy, 4 = zakłócony, 5 = brak Pythona, inne = błąd
   if [ ! -x "$PY" ]; then echo "UWAGA: brak $PY — pomijam sprawdzenie zakłóceń $1" >&2; return 5; fi
   "$PY" analysis/check_run.py "$1"

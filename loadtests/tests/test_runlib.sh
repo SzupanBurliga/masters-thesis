@@ -39,4 +39,20 @@ check "repozytorium git" "$sha 1 kod=0" "$(run_bc "$TMP/repo")"
 mkdir "$TMP/repo0"; (cd "$TMP/repo0" && git init -q)
 check "repozytorium git bez commitów" "none unknown kod=0" "$(run_bc "$TMP/repo0")"
 
+# done_run: gotowy wyłącznie przy _meta.json z k6_exit 0 (wznawianie w run_blocks.sh, run_matrix.sh, run_a1_calibration.sh)
+dr() { (cd "$TMP/dr" && bash -c "source '$LIB'; done_run '$1'" && echo gotowy || echo do_zrobienia); }
+mkdir "$TMP/dr"; cd "$TMP/dr" || exit 1
+echo '{}' > bez_meta.json; echo x > bez_meta_points.csv.gz                   # jak po kodzie 128: wyniki k6 bez _meta.json
+echo '{"rep":1,"k6_exit":0,"oom_killed":"false"}' > ok_meta.json
+echo '{"rep":1,"k6_exit":99,"oom_killed":"false"}' > k6fail_meta.json
+echo '{"rep":1,"k6_exit":0}' > ok_koniec_meta.json
+: > pusty_meta.json
+cd - >/dev/null || exit 1
+check "done_run: .json i punkty bez _meta.json" do_zrobienia "$(dr bez_meta)"
+check "done_run: _meta.json z k6_exit 0" gotowy "$(dr ok)"
+check "done_run: _meta.json z k6_exit 0 na końcu obiektu" gotowy "$(dr ok_koniec)"
+check "done_run: _meta.json z k6_exit 99" do_zrobienia "$(dr k6fail)"
+check "done_run: pusty _meta.json" do_zrobienia "$(dr pusty)"
+check "done_run: brak jakichkolwiek plików" do_zrobienia "$(dr nie_ma)"
+
 exit $fail
