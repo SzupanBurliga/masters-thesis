@@ -190,11 +190,15 @@ def point_metrics(pts, meta):
     return row
 
 
-def load_series(results_dir, env, series):
+def load_series(results_dir, env, series, keep=None):
+    """keep: opcjonalny filtr keep(meta) -> bool, sprawdzany przed wczytaniem punktów (np. pominięcie ramp A1,
+    których pliki punktów są duże, gdy potrzebne są tylko przebiegi A2 z tego samego katalogu)."""
     rows = []
     for meta_path in sorted(Path(results_dir, env, series).glob("*_meta.json")):
         base = str(meta_path)[: -len("_meta.json")]
         meta = json.loads(meta_path.read_text())
+        if keep is not None and not keep(meta):
+            continue
         summary_path = Path(base + ".json")
         if not summary_path.exists():
             continue
