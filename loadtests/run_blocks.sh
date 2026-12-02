@@ -7,6 +7,9 @@
 #   kolejne (krótsze) przebiegi są dalej sprawdzane;
 # - błąd przebiegu nie przerywa całości (wyjątek: kod 3 = błąd przygotowania, np. wygasłe tokeny -> stop);
 # - każdy blok ma osobny log results/blocks_logs/<blok>.log i status <blok>.tsv (dopisywane przy każdej sesji).
+# - kod wyjścia: 0 = wszystkie przebiegi z poprawnym wynikiem; 1 = któryś bez poprawnego wyniku (BŁĄD, POMINIĘTY_CZAS,
+#   PRZERWANY; kolejne bloki i tak wykonane); 2 = zła definicja; 3 = błąd przygotowania; 4 = bramka po gcp_smoke nie
+#   przeszła (przebieg z błędem / bez _meta.json albo CPU generatora za wysokie) — kolejne bloki nie są uruchamiane.
 #
 # - przebieg zakłócony (analysis/check_run.py: w C0 osiągnięty RPS < 95% zadanego lub skok p95; przerwa w próbkach) jest
 #   odkładany do <seria>/disturbed/ i powtarzany najwyżej MAX_RETRY razy (loadtests/lib/runlib.sh); --no-check wyłącza;
@@ -29,7 +32,7 @@ while [ $# -gt 0 ]; do
     --no-check) CHECK=0; shift ;;
     --reset-db) RESET_DB=1; shift ;;
     --rates) RATES=$2; shift 2 ;;
-    -h|--help) sed -n 2,21p "$0"; exit 0 ;;
+    -h|--help) sed -n "2,/^[^#]/p" "$0" | sed "\$d"; exit 0 ;;
     *) BLOCKS+=("$1"); shift ;;
   esac
 done
@@ -50,9 +53,10 @@ pct() { echo $(( $1 * $2 / 100 )); }
 # ---- definicje bloków: każdy przebieg = add <plik_wyniku_bez_rozszerzenia> <szacunek_s> <polecenie> ----
 RUN_OUT=(); RUN_EST=(); RUN_CMD=()
 add() { RUN_OUT+=("$1"); RUN_EST+=("$2"); RUN_CMD+=("$3"); }
+RUN_EXPERIMENT=${RUN_EXPERIMENT:-loadtests/run_experiment.sh}  # inny skrypt tylko w testach (loadtests/tests/test_run_blocks.sh)
 exp_cmd() { # env series iface op cfg rep rate [ZMIENNA=wartość ...] -> polecenie run_experiment.sh
   local e=$1 s=$2 i=$3 o=$4 c=$5 r=$6 rt=$7; shift 7
-  echo "env $* loadtests/run_experiment.sh $e $s $i $o $c $r $rt"
+  echo "env $* $RUN_EXPERIMENT $e $s $i $o $c $r $rt"
 }
 
 define_block() {
@@ -233,7 +237,8 @@ block_check() { # czy sprawdzać zakłócenia w bloku (gcp_smoke celowo przecią
 gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LIMIT we wszystkich przebiegach bloku
   local k m p bad=0
   for k in "${!RUN_OUT[@]}"; do
-    m="${RUN_OUT[$k]}_meta.json"; [ -f "$m" ] || continue
+    m="${RUN_OUT[$k]}_meta.json"
+    if [ ! -f "$m" ]; then printf "   CPU generatora %-45s brak _meta.json\n" "${RUN_OUT[$k]#results/}"; bad=1; continue; fi
     p=$(jq -r '.gen_cpu_busy_p90 // "null"' "$m")
     printf "   CPU generatora %-45s p90=%s%% max=%s%%\n" "${RUN_OUT[$k]#results/}" "$p" "$(jq -r '.gen_cpu_busy_max // "null"' "$m")"
     if [ "$p" = null ] || (( p >= GEN_CPU_LIMIT )); then bad=1; fi
@@ -242,16 +247,25 @@ gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LI
 }
 
 done_run() { grep -qs '"k6_exit":0' "$1_meta.json"; }
+
+gate_complete() { # bramka po gcp_smoke: każdy przebieg bloku zakończony OK (w tej sesji) i z _meta.json z k6_exit 0
+  local k bad=0 b
+  for b in "${BAD[@]}"; do echo "   nieudany: $b"; bad=1; done
+  for k in "${!RUN_OUT[@]}"; do
+    done_run "${RUN_OUT[$k]}" || { echo "   brak _meta.json z k6_exit 0: ${RUN_OUT[$k]#results/}"; bad=1; }
+  done
+  return $bad
+}
 fmt_t() { date -d "@$1" '+%F %T'; }
 
-STOP=0
+STOP=0; BAD_ALL=0; BAD=()
 trap 'echo "przerwano (Ctrl+C) — wznowienie: to samo polecenie" >&2; STOP=1' INT TERM
 
 echo "start $(fmt_t "$T0"), limit ${MAX_HOURS} h (do $(fmt_t "$DEADLINE")), pauza ${PAUSE} s, bloki: ${BLOCKS[*]}"
 for B in "${BLOCKS[@]}"; do
   define_block "$B" || exit 2
   LOG=$LOGDIR/$B.log; ST=$LOGDIR/$B.tsv
-  total=0; todo=0
+  total=0; todo=0; BAD=()
   for k in "${!RUN_OUT[@]}"; do done_run "${RUN_OUT[$k]}" || { total=$((total + RUN_EST[k])); todo=$((todo + 1)); }; done
   msg="== blok $B: ${#RUN_OUT[@]} przebiegów, do zrobienia $todo, szacunek $((total / 60)) min"
   echo "$msg"
@@ -279,7 +293,7 @@ for B in "${BLOCKS[@]}"; do
       if (( now + est > DEADLINE )); then
         echo "$(date '+%F %T') POMINIĘTY (nie zmieści się: szac. ${est}s, zostało $((DEADLINE - now))s) $name" | tee -a "$LOG"
         printf "%s\t%s\tPOMINIĘTY_CZAS\t-\t-\t%s\n" "$(date -Iseconds)" "$name" "$est" >> "$ST"
-        break
+        status=POMINIĘTY_CZAS; break
       fi
       echo "$(date '+%F %T') START $name (szac. ${est}s)$( ((try)) && echo " ponowienie $try/$MAX_RETRY")" | tee -a "$LOG"
       t=$(date +%s)
@@ -309,6 +323,7 @@ for B in "${BLOCKS[@]}"; do
       [ "$status" = OK_ZAKŁÓCONY ] && echo "$(date -Iseconds) ZAKŁÓCONY, zostaje z flagą: $out" >> "$(dirname "$out")/../disturbed.txt"
       break
     done
+    case "${status:-}" in OK|OK_ZAKŁÓCONY) ;; *) BAD+=("$name: ${status:-?} (kod ${rc:-?})"); BAD_ALL=$((BAD_ALL + 1)) ;; esac
     [ "${status:-}" = PRZERWANY ] && break 2
     if [ "${rc:-0}" = 3 ]; then echo "kod 3 = błąd przygotowania (np. tokeny, ssh) — zatrzymuję wszystko" | tee -a "$LOG"; RC_ALL=3; break 2; fi
     [ "$STOP" = 1 ] && break 2
@@ -316,6 +331,10 @@ for B in "${BLOCKS[@]}"; do
   done
   echo "$(date '+%F %T') sesja koniec bloku $B" >> "$LOG"
   if [ "$B" = gcp_smoke ]; then
+    if gate_complete | tee -a "$LOG"; [ "${PIPESTATUS[0]}" != 0 ]; then
+      echo "bramka smoke: NIE (przebieg z błędem albo bez _meta.json) — zatrzymuję kolejne bloki" | tee -a "$LOG"; RC_ALL=4; break
+    fi
+    echo "bramka smoke: OK (wszystkie przebiegi z _meta.json, k6_exit 0)" | tee -a "$LOG"
     if gate_gencpu | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ]; then
       echo "bramka CPU generatora: OK (p90 < ${GEN_CPU_LIMIT}%)" | tee -a "$LOG"
     else
@@ -324,4 +343,9 @@ for B in "${BLOCKS[@]}"; do
   fi
 done
 echo "koniec $(date '+%F %T')"
+# nieudane przebiegi (BŁĄD, POMINIĘTY_CZAS, PRZERWANY) nie przerywają kolejnych bloków, ale kod wyjścia != 0
+if [ "$BAD_ALL" -gt 0 ]; then
+  echo "UWAGA: $BAD_ALL przebiegów bez poprawnego wyniku (szczegóły w results/blocks_logs/<blok>.tsv)" >&2
+  [ "${RC_ALL:-0}" = 0 ] && RC_ALL=1
+fi
 exit "${RC_ALL:-0}"
