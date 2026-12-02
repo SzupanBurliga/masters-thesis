@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 [ -f terraform.tfvars ] || { echo "brak terraform.tfvars (wzór: terraform.tfvars.example)" >&2; exit 2; }
-export TF_VAR_my_ip_cidr="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')/32"
+export TF_VAR_my_ip_cidr="$(curl -fsS https://ifconfig.me | tr -d '[:space:]')/32"
 echo "Moje IP: $TF_VAR_my_ip_cidr"
 terraform init -upgrade
 terraform plan -out=tfplan

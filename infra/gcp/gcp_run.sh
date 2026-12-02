@@ -73,7 +73,7 @@ if [ "$(vm_status "$GEN_NAME")" = RUNNING ] && gssh "$GEN_NAME" "tmux has-sessio
 fi
 
 # ---- 1. reguła SSH na bieżący IP (zmiana IP domowego) ----
-MYIP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')/32"
+MYIP="$(curl -fsS https://ifconfig.me | tr -d '[:space:]')/32"
 cur=$("${G[@]}" compute firewall-rules describe "$NAME-ssh-me" --format='value(sourceRanges)' 2>/dev/null || true)
 if [ "$cur" != "$MYIP" ]; then
   echo "reguła SSH: $cur -> $MYIP"

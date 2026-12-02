@@ -228,7 +228,8 @@ resource "google_billing_budget" "bench" {
   billing_account = var.billing_account
   display_name    = "${var.name}-budget"
   budget_filter {
-    projects = ["projects/${data.google_project.this.number}"]
+    projects               = ["projects/${data.google_project.this.number}"]
+    credit_types_treatment = "EXCLUDE_ALL_CREDITS"
   }
   amount {
     specified_amount {
