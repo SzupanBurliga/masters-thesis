@@ -162,23 +162,27 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
 
     # ---------------- GCP (dwie maszyny: generator + serwer; SERVER=<IP wewnętrzny serwera>) ----------------
     gcp_smoke) # działanie środowiska: 3 interfejsy w C5 (TLS, JWT, walidacja, limity), krótko, 200 RPS;
-      # obciążenie generatora: REST O1 w C0 i C2 (TLS po stronie k6) przy GEN_TEST_RATE (domyślnie sufit rampy A1 O1).
-      # Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT%, inaczej stop (gate_gencpu niżej).
-      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-12000}}
+      # obciążenie generatora: REST O1 w C0 i C2 (TLS po stronie k6) przy GEN_TEST_RATE (domyślnie sufit rampy A1 O1)
+      # oraz gRPC O3 w C2 przy GEN_TEST_RATE_O3 (domyślnie sufit rampy A1 O3; w A1 z 2 CPU gRPC O3 C2 miał najwyższe
+      # CPU generatora na żądanie wśród O3). Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT%, inaczej stop.
+      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-12000}} gr3=${GEN_TEST_RATE_O3:-${A1_O3_MAX:-6000}}
       for i in rest graphql grpc; do
         add "results/$e/seria_a/${i}_O1_C5_1" $((45 + OVERHEAD_S)) "$(exp_cmd "$e" seria_a "$i" O1 C5 1 200 WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const)"
       done
       for c in C0 C2; do
         add "results/$e/seria_a/rest_O1gen_${c}_1" $((75 + OVERHEAD_S)) \
           "$(exp_cmd "$e" seria_a rest O1 "$c" 1 "$gr" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O1gen)"
-      done ;;
+      done
+      add "results/$e/seria_a/grpc_O3gen_C2_1" $((75 + OVERHEAD_S)) \
+        "$(exp_cmd "$e" seria_a grpc O3 C2 1 "$gr3" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O3gen)" ;;
 
     gcp_a1) # A1 na GCP: nachylenie jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX (12000) w A1_O1_RAMP (18m; lokalnie
-      # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (4000) w A1_O3_RAMP (6m);
+      # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (6000) w A1_O3_RAMP (9m;
+      # było 4000/6m: REST O3 przy 2 CPU zużywał ~1 rdzeń przy 3940 RPS, więc przy APP_CPUS=1 nasyciłby się na suficie);
       # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs
       local e=$GCP_ENV r c o i max ramp
       for r in 1 2; do for c in C0 C2; do for o in O1 O3; do for i in rest graphql grpc; do
-        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; else max=${A1_O3_MAX:-4000}; ramp=${A1_O3_RAMP:-6m}; fi
+        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; else max=${A1_O3_MAX:-6000}; ramp=${A1_O3_RAMP:-9m}; fi
         [[ "$ramp" =~ ^[0-9]+m$ ]] || { echo "A1_*_RAMP podawaj w minutach (np. 12m)" >&2; return 1; }
         add "results/$e/seria_a/${i}_${o}_ramp_${c}_${r}" $(( ${ramp%m} * 60 + OVERHEAD_S )) \
           "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")"

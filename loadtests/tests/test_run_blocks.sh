@@ -49,7 +49,7 @@ calls() { wc -l < "$TMP/calls.txt" | tr -d ' '; }
 log_has() { grep -q "$1" "$TMP/out.txt" && echo tak || echo nie; }
 clean() { rm -rf "$TMP/results"; }
 
-# --- bramka gcp_smoke (5 przebiegów)
+# --- bramka gcp_smoke (6 przebiegów; 2 XII było ich 5)
 clean; run gcp_smoke FAKE=ok; rc=$?
 check "gcp_smoke, wszystko OK: kod 0" 0 $rc
 check "gcp_smoke, wszystko OK: bramka smoke OK" tak "$(log_has 'bramka smoke: OK')"
@@ -87,7 +87,7 @@ check "smoke, wszystko OK: kod 0" 0 $rc
 
 # --- wznawianie
 clean; run gcp_smoke FAKE=fail128 >/dev/null; run gcp_smoke FAKE=ok; rc=$?
-check "wznowienie po 5x kod 128 (pliki .json bez _meta.json): wszystkie 5 od nowa" 5 "$(calls)"
+check "wznowienie po 6x kod 128 (pliki .json bez _meta.json): wszystkie 6 od nowa" 6 "$(calls)"
 check "wznowienie po 5x kod 128: kod 0" 0 $rc
 run gcp_smoke FAKE=ok
 check "kolejne wznowienie: gotowe pominięte (0 wywołań)" 0 "$(calls)"
@@ -95,7 +95,7 @@ clean; run smoke FAKE=k6fail FAKE_ONLY=grpc_O1_C5 >/dev/null; run smoke FAKE=ok
 check "wznowienie po k6_exit 99 w _meta.json: tylko ten przebieg od nowa" "1 grpc_O1_C5_1" "$(calls) $(basename "$(cat "$TMP/calls.txt")")"
 clean; run gcp_smoke FAKE=fail128 >/dev/null
 (cd "$TMP" && env RUN_EXPERIMENT="$TMP/fake_run.sh" GCP_ENV=t loadtests/run_blocks.sh --dry-run gcp_smoke > out.txt 2>&1)
-check "--dry-run po 5x kod 128: do zrobienia 5" tak "$(log_has 'do zrobienia 5')"
+check "--dry-run po 6x kod 128: do zrobienia 6" tak "$(log_has 'do zrobienia 6')"
 
 # --- APP_CPUS (aplikacja 1 CPU na GCP)
 clean; run gcp_smoke FAKE=ok APP_CPUS=1; rc=$?
@@ -114,5 +114,31 @@ run gcp_smoke FAKE=ok; rc=$?
 check "gcp_smoke z _meta.json sprzed APP_CPUS (bez app_*), APP_CPUS domyślnie: bramka CPU aplikacji NIE, kod 4" "4 0" "$rc $(calls)"
 clean; run smoke FAKE=old >/dev/null; run smoke FAKE=ok; rc=$?
 check "smoke z _meta.json sprzed APP_CPUS, APP_CPUS domyślnie (2): gotowe, 0 wywołań, kod 0" "0 0" "$rc $(calls)"
+
+# --- sufit rampy A1 O3 na GCP (6000 RPS w 9 min, tempo jak O1: 12000/18 min) i jego pokrycie w gcp_smoke
+# (OVERHEAD_S=45 jak w remote_run.sh)
+(cd "$TMP" && env RUN_EXPERIMENT="$TMP/fake_run.sh" GCP_ENV=t OVERHEAD_S=45 loadtests/run_blocks.sh --dry-run gcp_a1 > out.txt 2>&1)
+check "gcp_a1 --dry-run: 24 przebiegi" tak "$(log_has 'blok gcp_a1: 24 przebiegów')"
+check "gcp_a1: przebieg O3 szacowany na 9 min + narzut (585 s)" tak "$(grep -q 'rest_O3_ramp_C0_1 *585s' "$TMP/out.txt" && echo tak || echo nie)"
+check "gcp_a1: przebieg O1 szacowany na 18 min + narzut (1125 s)" tak "$(grep -q 'rest_O1_ramp_C0_1 *1125s' "$TMP/out.txt" && echo tak || echo nie)"
+cat > "$TMP/argv_run.sh" <<'EOF2'
+#!/usr/bin/env bash
+out="results/$1/$2/${3}_${TAG:-$4}_${5}_${6}"; mkdir -p "$(dirname "$out")"
+echo "$3 $4 $5 rate=$7 MAXRATE=${MAXRATE:-} RAMP=${RAMP:-}" >> calls.txt
+echo "{\"k6_exit\":0,\"gen_cpu_busy_p90\":10,\"app_cpus\":${APP_CPUS:-2},\"app_nano_cpus\":$(( ${APP_CPUS:-2} * 1000000000 )),\"app_gomaxprocs\":${APP_CPUS:-2}}" > "${out}_meta.json"
+EOF2
+chmod +x "$TMP/argv_run.sh"
+argv() { (cd "$TMP" && rm -rf results && : > calls.txt && env RUN_EXPERIMENT="$TMP/argv_run.sh" GCP_ENV=t "${@:2}" \
+  loadtests/run_blocks.sh --pause 0 --no-check "$1" > out.txt 2>&1); }
+argv gcp_a1
+check "gcp_a1: O3 do 6000 RPS w 9m" 12 "$(grep -c ' O3 .*MAXRATE=6000 RAMP=9m' "$TMP/calls.txt")"
+check "gcp_a1: O1 do 12000 RPS w 18m" 12 "$(grep -c ' O1 .*MAXRATE=12000 RAMP=18m' "$TMP/calls.txt")"
+argv gcp_a1 A1_O3_MAX=5000 A1_O3_RAMP=8m
+check "gcp_a1: --set A1_O3_MAX/A1_O3_RAMP działa" 12 "$(grep -c ' O3 .*MAXRATE=5000 RAMP=8m' "$TMP/calls.txt")"
+argv gcp_smoke
+check "gcp_smoke: gRPC O3 C2 przy suficie O3 (6000)" 1 "$(grep -c '^grpc O3 C2 rate=6000 ' "$TMP/calls.txt")"
+check "gcp_smoke: REST O1 C0/C2 przy 12000" 2 "$(grep -c '^rest O1 C[02] rate=12000 ' "$TMP/calls.txt")"
+argv gcp_smoke A1_O3_MAX=7000
+check "gcp_smoke: O3 idzie za A1_O3_MAX" 1 "$(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt")"
 
 exit $fail

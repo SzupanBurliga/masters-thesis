@@ -12,7 +12,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 : "${SERVER:?}" "${BUCKET:?}" "${ZONE:?}" "${SERVER_NAME:?}" "${GEN_NAME:?}"
 export SERVER OVERHEAD_S=${OVERHEAD_S:-45} GCP_ENV=${GCP_ENV:-gcp}
-# aplikacja na GCP: 1 CPU (A1 z 2 CPU nie nasyciła się do sufitu rampy: O1 12 000, O3 4 000 RPS); lokalnie 2.
+# aplikacja na GCP: 1 CPU (A1 z 2 CPU nie nasyciła się do sufitu rampy: O1 12 000, O3 4 000 RPS; teraz sufit O3 6000); lokalnie 2.
 # Zmiana: gcp_run.sh --set APP_CPUS=<n>. Sprawdzane w każdym przebiegu (run_experiment.sh) i w bramce gcp_smoke.
 export APP_CPUS=${APP_CPUS:-1}
 RATES=loadtests/rates_gcp.env; [ -f "$RATES" ] || RATES=loadtests/rates.env

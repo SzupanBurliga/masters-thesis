@@ -75,9 +75,9 @@ i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie 
 | sesja | zawartość | przebiegi | czas |
 |---|---|---|---|
 | 1 | przygotowanie (start, sync, budowa obrazów, venv) | – | ~20 min |
-| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C0/C2 przy 12 000 RPS (60 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 5 | ~12 min |
-| 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 4000 RPS / 6 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~5,4 h |
-| | **sesja 1 razem** | 29 | **~5,9 h** |
+| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C0/C2 przy 12 000 RPS + gRPC O3 C2 przy 6000 RPS (60 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 6 | ~14 min |
+| 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 6000 RPS / 9 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~6,0 h |
+| | **sesja 1 razem** | 30 | **~6,6 h** |
 | | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `rates_gcp.env` do repo, commit, tag `v1.0-a2` | | |
 | 2 | `gcp_a2` powt. 1–2: 70% SAT, C0–C5 × 3 interfejsy × O1/O3, fazy 30 + 300 + 30 s | 72 | **~9,3 h** |
 | 3 | `gcp_a2` powt. 3–4 | 72 | **~9,3 h** |
@@ -86,7 +86,7 @@ i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie 
 | | **razem** | 227 | **~31 h** |
 
 ```bash
-infra/gcp/gcp_run.sh gcp_smoke gcp_a1                          # sesja 1 (~5,9 h); laptop może spać
+infra/gcp/gcp_run.sh gcp_smoke gcp_a1                          # sesja 1 (~6,6 h); laptop może spać
 infra/gcp/gcp_fetch.sh                                          # wyniki + results/gcp/rates_gcp.env do przejrzenia
 cp results/gcp/rates_gcp.env loadtests/rates_gcp.env
 git add loadtests/rates_gcp.env && git commit -m "rates_gcp.env: punkty nasycenia A1 na GCP"
@@ -109,11 +109,10 @@ czyste (wyłączenie: `A2_TAG_CHECK=0`).
 Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.sh --set ZMIENNA=WARTOŚĆ`, wielokrotnie):
 - **A1 O1 do 12 000 RPS w 18 min.** Lokalnie REST O1 i gRPC O1 ograniczał wspólny host (aplikacja zajmowała 129% i 155%
   z 200%), więc na osobnym generatorze aplikacja może przenieść więcej niż 8000.
-- **A1 O3 zostaje przy 4000 RPS w 6 min.** Lokalnie najwyższe nasycenie O3 to REST: 2231–2385 RPS, a szczyt rampy to
-  2618–2654 RPS. Ogranicza je CPU bazy (288% z 300%), a ten limit jest na GCP taki sam. gRPC O3 nasycał się przy
-  1534–1727 RPS (baza 206–227%, host 91%), GraphQL O3 przy 1071–1101 RPS (CPU aplikacji). Sufit 4000 to ok. 1,7× najwyższego
-  wyniku. 6000 kosztowałoby +12 × 3 min ≈ 0,6 h bez spodziewanego zysku. Gdyby O3 jednak się nie nasycił,
-  `make_rates.sh` to wykryje, a powtórka samej O3 trwa ~1,5 h.
+- **A1 O3 do 6000 RPS w 9 min** (było 4000 / 6 min; tempo bez zmian, ~667 RPS/min). A1 z 2 CPU aplikacji (2 XII 2026)
+  nie nasyciła REST i gRPC O3 do sufitu 4000, a REST O3 zużywał przy 3940 RPS ok. 1 rdzeń aplikacji (97% w `docker stats`),
+  więc przy `APP_CPUS=1` nasyciłby się w okolicy sufitu. Koszt: +12 × 3 min ≈ +0,6 h. Zmiana: `--set A1_O3_MAX=… --set A1_O3_RAMP=…m`.
+  `gcp_smoke` sprawdza generator także przy tym suficie (gRPC O3 C2, `GEN_TEST_RATE_O3`, domyślnie `A1_O3_MAX`).
 - **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
 - **Wariant mini B: O3 × 5** (`B_OP`, `B_MULT`). To najsłabszy z trzech wariantów macierzy, a więc jedyny o realnej
   szansie, że generator go zrealizuje. Oś czasu skrócona do 60/120/90 s (`B_LEGIT_ONLY`, `B_ATTACK_DUR`, `B_RECOVER`; pełna to 120/300/180).
@@ -210,10 +209,14 @@ oczekiwane). 80 zł oznacza, że coś działało za długo albo kampania idzie n
    staje w nocy na kilka godzin. Gotowe przebiegi zostają.
 3. **Limity CPU.** Bez podniesienia `CPUS_ALL_REGIONS` (często 32) i `N2_CPUS` start się nie uda. Wniosek złóż od razu
    po założeniu projektu. Konta próbne nie dostaną spot ani wyższych limitów.
-4. **A1 może się nie nasycić do sufitu** (O1 12 000, O3 4000). `make_rates.sh` wtedy nie zapisze `rates_gcp.env`, a A1 dla
+4. **A1 może się nie nasycić do sufitu** (O1 12 000, O3 6000). `make_rates.sh` wtedy nie zapisze `rates_gcp.env`, a A1 dla
    tej operacji trzeba powtórzyć z wyższym sufitem (np. `--set A1_O1_MAX=16000 --set A1_O1_RAMP=24m`) w nowym katalogu
    wyników albo po przeniesieniu starych przebiegów. Ramp A1 nie ma w bramce
    CPU generatora, ale CPU generatora jest w `_meta.json` każdego przebiegu, a kontroler na końcu wypisuje przebiegi z p90 ≥ 60%.
+   Awaryjnie, ręcznie i po przejrzeniu wyników: `loadtests/make_rates.sh --ceil-as-sat gcp results/gcp/rates_gcp.env`
+   przyjmuje sufit rampy jako SAT dla kombinacji bez nasycenia (linia z komentarzem „SUFIT rampy (--ceil-as-sat)”,
+   lista w nagłówku pliku). To dolne ograniczenie przepustowości, nie punkt nasycenia, więc A2 przy 70% takiego SAT
+   obciąża serwer słabiej; trzeba to opisać w pracy. `remote_run.sh` flagi nie używa.
 5. **Bramka CPU generatora mierzy 12 000 RPS w REST O1** (`GEN_TEST_RATE`). B mini przy O3 × 5 SAT może wymagać więcej
    (np. 5 × ~2300 = 11 500 RPS O3). Jeśli generator nie nadąży, będzie to widać w `gen_cpu_busy_p90` i w
    stosunku zrealizowanych żądań napastnika.
