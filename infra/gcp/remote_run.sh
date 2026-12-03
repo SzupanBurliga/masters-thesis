@@ -16,6 +16,10 @@ export SERVER OVERHEAD_S=${OVERHEAD_S:-45} GCP_ENV=${GCP_ENV:-gcp}
 # Zmiana: gcp_run.sh --set APP_CPUS=<n>. Sprawdzane w każdym przebiegu (run_experiment.sh) i w bramce gcp_smoke.
 export APP_CPUS=${APP_CPUS:-1}
 RATES=loadtests/rates_gcp.env; [ -f "$RATES" ] || RATES=loadtests/rates.env
+# dysk generatora jest trwały: wyniki z innym APP_CPUS (np. A1 z 2 CPU, 2 XII 2026) poza results/, żeby sync_results
+# nie przywrócił ich w kubełku i żeby run_blocks.sh nie zatrzymał się na nich kodem 3 (kopia jest w kubełku/laptopie)
+source loadtests/lib/runlib.sh
+ARCH=$(archive_other_cpus "$HOME/results_old/$(date +%Y%m%d_%H%M%S)_app_cpus_inne" "$GCP_ENV" "${GCP_ENV}_smoke")
 mkdir -p "results/$GCP_ENV"
 ST=results/$GCP_ENV/controller_status.txt
 
@@ -48,6 +52,7 @@ trap 'exit 143' TERM                                            # wyłączanie m
 
 touch "$ST.start"
 status "START na $(hostname): $* (serwer $SERVER, rates $RATES, APP_CPUS $APP_CPUS, commit $(sed -n 1p .bench_commit 2>/dev/null))"
+[ -n "$ARCH" ] && status "przeniesione wyniki z innym APP_CPUS niż $APP_CPUS (poza results/, nie do kubełka): $(echo "$ARCH" | tr '\n' ';')"
 ( while sleep 900; do sync_results; done ) & SYNC_PID=$!
 
 loadtests/run_blocks.sh --reset-db --rates "$RATES" "$@"

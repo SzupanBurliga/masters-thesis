@@ -28,6 +28,26 @@ cpu_conflict() { # cpu_conflict <wynik>: 0 (konflikt), gdy gotowy przebieg ma in
   [ "$c" != "${APP_CPUS:-2}" ]
 }
 
+archive_other_cpus() { # archive_other_cpus <archiwum> <env>...: results/<env> z choć jednym gotowym przebiegiem o innym
+  # APP_CPUS (cpu_conflict) przenosi w całości do <archiwum>/<env>, a logi bloków results/blocks_logs/<env>{.,_}*
+  # do <archiwum>/blocks_logs/; wypisuje, co przeniósł. Na generatorze GCP (remote_run.sh): dysk jest trwały, a
+  # sync_results wysyła całe results/ do kubełka, więc stare wyniki z 2 CPU wróciłyby tam po usunięciu z kubełka.
+  # Archiwum leży poza results/ (nie trafia do kubełka). Wołać z katalogu repozytorium.
+  local dst=$1 e m f; shift
+  for e in "$@"; do
+    [ -d "results/$e" ] || continue
+    while IFS= read -r m; do
+      cpu_conflict "${m%_meta.json}" || continue
+      mkdir -p "$dst/blocks_logs" && mv "results/$e" "$dst/$e" && echo "results/$e -> $dst/$e"
+      for f in results/blocks_logs/"$e".* results/blocks_logs/"$e"_*; do
+        [ -e "$f" ] && mv "$f" "$dst/blocks_logs/" && echo "$f -> $dst/blocks_logs/"
+      done
+      break
+    done < <(find "results/$e" -name '*_meta.json' | sort)
+  done
+  return 0
+}
+
 check_disturbed() { # check_disturbed <wynik>: 0 = w porządku / nie dotyczy, 4 = zakłócony, 5 = brak Pythona, inne = błąd
   if [ ! -x "$PY" ]; then echo "UWAGA: brak $PY — pomijam sprawdzenie zakłóceń $1" >&2; return 5; fi
   "$PY" analysis/check_run.py "$1"

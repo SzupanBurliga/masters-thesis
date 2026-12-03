@@ -67,4 +67,17 @@ check "cpu_conflict: brak app_cpus, APP_CPUS nieustawione (2)" brak "$(cc ok '')
 check "cpu_conflict: k6_exit 99 (do powtórki, nie konflikt)" brak "$(cc c1fail 2)"
 check "cpu_conflict: bez _meta.json" brak "$(cc bez_meta 1)"
 
+# archive_other_cpus: katalog env z gotowym przebiegiem o innym APP_CPUS poza results/ (z logami bloków), reszta zostaje
+mkdir -p "$TMP/ar/results/gcp/seria_a" "$TMP/ar/results/gcp_smoke/seria_a" "$TMP/ar/results/blocks_logs" "$TMP/ar/results/local"
+echo '{"k6_exit":0}' > "$TMP/ar/results/gcp/seria_a/r1_meta.json"                  # sprzed APP_CPUS = 2 CPU
+echo '{"k6_exit":0,"app_cpus":1}' > "$TMP/ar/results/gcp_smoke/seria_a/r1_meta.json"
+echo '{"k6_exit":0}' > "$TMP/ar/results/local/r1_meta.json"
+touch "$TMP/ar/results/blocks_logs/"{gcp_a1.log,gcp_a1.tsv,smoke.log}
+ar() { (cd "$TMP/ar" && APP_CPUS=1 bash -c "source '$LIB'; archive_other_cpus '$TMP/ar/old' gcp gcp_smoke" >/dev/null; echo "kod=$?") ; }
+check "archive_other_cpus: kod 0" kod=0 "$(ar)"
+check "archive_other_cpus: results/gcp (2 CPU) przeniesiony" "nie tak" "$([ -d "$TMP/ar/results/gcp" ] && echo tak || echo nie) $([ -f "$TMP/ar/old/gcp/seria_a/r1_meta.json" ] && echo tak || echo nie)"
+check "archive_other_cpus: logi gcp_a1 przeniesione, smoke.log zostaje" "tak tak tak" "$([ -f "$TMP/ar/old/blocks_logs/gcp_a1.log" ] && echo tak) $([ -f "$TMP/ar/old/blocks_logs/gcp_a1.tsv" ] && echo tak) $([ -f "$TMP/ar/results/blocks_logs/smoke.log" ] && echo tak)"
+check "archive_other_cpus: gcp_smoke (1 CPU) i local zostają" "tak tak" "$([ -d "$TMP/ar/results/gcp_smoke" ] && echo tak) $([ -d "$TMP/ar/results/local" ] && echo tak)"
+check "archive_other_cpus: drugi raz nic do przeniesienia" kod=0 "$(ar)"
+
 exit $fail

@@ -35,6 +35,8 @@
 O3 4 000 RPS), więc wąskim gardłem nie była aplikacja. Limit i GOMAXPROCS są sprawdzane przed k6 w każdym przebiegu
 i w bramce po `gcp_smoke`, zapisywane w `_meta.json` (`app_cpus`, `app_nano_cpus`, `app_gomaxprocs`). Gotowe wyniki
 z innym `APP_CPUS` w katalogu bloku zatrzymują `run_blocks.sh` (kod 3), zamiast zostać pominięte jako gotowe.
+Na generatorze (trwały dysk) `remote_run.sh` przenosi takie `results/gcp`, `results/gcp_smoke` i ich logi bloków
+do `~/results_old/<data>_app_cpus_inne/` (poza `results/`), żeby `sync_results` nie przywrócił ich w kubełku.
 
 Obie maszyny: Ubuntu 24.04, `min_cpu_platform = "Intel Ice Lake"`, ta sama strefa, dysk pd-balanced 30 GB,
 `instance_termination_action = STOP`, `max_run_duration = 12 h`. Konto usługi ma uprawnienia tylko do tych dwóch maszyn
