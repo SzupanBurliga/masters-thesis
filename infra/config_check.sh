@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Weryfikacja macierzy konfiguracji C0-C5 (praktyczna.md 3.6) dla jednego lub wszystkich interfejsów.
 # Użycie: infra/config_check.sh [rest|graphql|grpc]   (domyślnie wszystkie)
+# APP_CPUS (domyślnie 2): oczekiwany limit CPU kontenera aplikacji; sprawdzane NanoCpus (docker inspect) i GOMAXPROCS
+# (go_sched_gomaxprocs_threads z /metrics). Konfiguracja GCP: APP_CPUS=1 infra/config_check.sh
 set -uo pipefail
 cd "$(dirname "$0")/.."
 IFACES=${1:-"rest graphql grpc"}
-declare -A PORT=([rest]=8443 [graphql]=8444 [grpc]=8445)
+declare -A PORT=([rest]=8443 [graphql]=8444 [grpc]=8445) MPORT=([rest]=9101 [graphql]=9102 [grpc]=9103)
+export APP_CPUS=${APP_CPUS:-2}
+[[ "$APP_CPUS" =~ ^[1-9][0-9]*$ ]] || { echo "APP_CPUS musi być dodatnią liczbą całkowitą" >&2; exit 2; }
 
 # kolumny: plain_rejected no_token_401 big_payload_rejected ratelimit_429 deep_rejected
 declare -A EXPECT=(
@@ -40,10 +44,14 @@ for iface in $IFACES; do
     get() { echo "$out" | grep "^$1=" | cut -d= -f2; }
     got="$(get plain_rejected) $(get no_token_401) $(get big_payload_rejected) $(get ratelimit_429) $(get deep_rejected)"
     want=$(echo ${EXPECT[$cfg]})
+    nano=$(docker inspect -f '{{.HostConfig.NanoCpus}}' "infra-app-$iface-1" 2>/dev/null)
+    gmp=$(curl -fsS --max-time 5 "http://localhost:${MPORT[$iface]}/metrics" 2>/dev/null | awk '/^go_sched_gomaxprocs_threads /{print $2; exit}')
+    cpu="cpu=${APP_CPUS}/$((nano / 1000000000))/${gmp:-?}"
     if [ "$(get baseline_ok)" != "true" ]; then st="BASELINE-FAIL"; fail=1
+    elif [ "$nano" != "$((APP_CPUS * 1000000000))" ] || [ "$gmp" != "$APP_CPUS" ]; then st="CPU-FAIL (APP_CPUS/NanoCpus/GOMAXPROCS)"; fail=1
     elif [ "$got" == "$want" ]; then st="OK"
     else st="MISMATCH"; fail=1; fi
-    printf "%-8s %s  got=[%s] want=[%s]  %s\n" "$iface" "$cfg" "$got" "$want" "$st"
+    printf "%-8s %s  got=[%s] want=[%s]  %s  %s\n" "$iface" "$cfg" "$got" "$want" "$cpu" "$st"
   done
   $DC --profile "$iface" down >/dev/null 2>&1
 done
