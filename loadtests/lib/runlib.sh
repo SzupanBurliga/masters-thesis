@@ -28,6 +28,25 @@ cpu_conflict() { # cpu_conflict <wynik>: 0 (konflikt), gdy gotowy przebieg ma in
   [ "$c" != "${APP_CPUS:-2}" ]
 }
 
+ceil_mismatch() { # ceil_mismatch <wynik> <sufit>: 0, gdy gotowy przebieg rampy ma inny sufit (params.MAXRATE) niż <sufit>.
+  # Np. rampy REST O1 do 12 000 przed dogrywką do 18 000: done_run uznałby je za gotowe, a saturation.py zmieszałby je
+  # z nowymi. Przebieg bez params.MAXRATE (stały ruch) nie jest konfliktem.
+  done_run "$1" || return 1
+  local m; m=$(jq -r '.params.MAXRATE // empty' "$1_meta.json" 2>/dev/null) || return 1
+  [ -n "$m" ] && [ "$m" != "$2" ]
+}
+
+park_ceiling() { # park_ceiling <wynik>: pliki przebiegu do <seria>/ceiling<N>k/ (N = jego sufit / 1000), nazwy bez zmian.
+  # saturation.py czyta tylko katalog serii (bez podkatalogów), run_blocks.sh wykona przebieg od nowa. Wypisuje cel.
+  local f=$1 m d x
+  m=$(jq -r '.params.MAXRATE' "${f}_meta.json") || return 1
+  if [[ "$m" =~ ^[0-9]+000$ ]]; then d="$(dirname "$f")/ceiling$((m / 1000))k"; else d="$(dirname "$f")/ceiling${m}"; fi
+  [ -e "$d/$(basename "$f")_meta.json" ] && { echo "BŁĄD: $d/$(basename "$f") już istnieje — nie nadpisuję" >&2; return 1; }
+  mkdir -p "$d"
+  for x in "${RUN_SUFFIXES[@]}"; do [ -e "${f}${x}" ] && mv "${f}${x}" "$d/"; done
+  echo "sufit $m: ${f} -> $d/"
+}
+
 archive_other_cpus() { # archive_other_cpus <archiwum> <env>...: results/<env> z choć jednym gotowym przebiegiem o innym
   # APP_CPUS (cpu_conflict) przenosi w całości do <archiwum>/<env>, a logi bloków results/blocks_logs/<env>{.,_}*
   # do <archiwum>/blocks_logs/; wypisuje, co przeniósł. Na generatorze GCP (remote_run.sh): dysk jest trwały, a

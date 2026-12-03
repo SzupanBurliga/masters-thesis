@@ -113,6 +113,12 @@ Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.s
   nie nasyciła REST i gRPC O3 do sufitu 4000, a REST O3 zużywał przy 3940 RPS ok. 1 rdzeń aplikacji (97% w `docker stats`),
   więc przy `APP_CPUS=1` nasyciłby się w okolicy sufitu. Koszt: +12 × 3 min ≈ +0,6 h. Zmiana: `--set A1_O3_MAX=… --set A1_O3_RAMP=…m`.
   `gcp_smoke` sprawdza generator także przy tym suficie (gRPC O3 C2, `GEN_TEST_RATE_O3`, domyślnie `A1_O3_MAX`).
+- **Dogrywka części A1** (`A1_IFACES`, `A1_OPS`): np. REST O1 z sufitem 18 000 w 27 min (A1 z 1 CPU, 3 XII 2026: REST O1
+  bez nasycenia do 12 000). Gotowe rampy z innym sufitem (`params.MAXRATE` w `_meta.json`) `run_blocks.sh` przenosi przed
+  blokiem do `seria_a/ceiling<N>k/` (np. `ceiling12k/`): nie są pomijane jako gotowe, a `saturation.py` ich nie czyta
+  (tylko katalog serii). Działa też na generatorze (trwały dysk). Bez `gcp_smoke`, bo jego REST O1 C2 przy 12 000
+  przekracza bramkę CPU generatora (p90 72%, 3 XII):
+  `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 --set A1_O1_MAX=18000 --set A1_O1_RAMP=27m gcp_a1` (~2,2 h).
 - **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
 - **Wariant mini B: O3 × 5** (`B_OP`, `B_MULT`). To najsłabszy z trzech wariantów macierzy, a więc jedyny o realnej
   szansie, że generator go zrealizuje. Oś czasu skrócona do 60/120/90 s (`B_LEGIT_ONLY`, `B_ATTACK_DUR`, `B_RECOVER`; pełna to 120/300/180).

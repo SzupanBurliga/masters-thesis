@@ -125,9 +125,12 @@ cat > "$TMP/argv_run.sh" <<'EOF2'
 #!/usr/bin/env bash
 out="results/$1/$2/${3}_${TAG:-$4}_${5}_${6}"; mkdir -p "$(dirname "$out")"
 echo "$3 $4 $5 rate=$7 MAXRATE=${MAXRATE:-} RAMP=${RAMP:-}" >> calls.txt
-echo "{\"k6_exit\":0,\"gen_cpu_busy_p90\":10,\"app_cpus\":${APP_CPUS:-2},\"app_nano_cpus\":$(( ${APP_CPUS:-2} * 1000000000 )),\"app_gomaxprocs\":${APP_CPUS:-2}}" > "${out}_meta.json"
+echo "{\"k6_exit\":0,\"gen_cpu_busy_p90\":10,\"app_cpus\":${APP_CPUS:-2},\"app_nano_cpus\":$(( ${APP_CPUS:-2} * 1000000000 )),\"app_gomaxprocs\":${APP_CPUS:-2},\"params\":{\"MAXRATE\":\"${MAXRATE:-}\",\"RAMP\":\"${RAMP:-}\"}}" > "${out}_meta.json"
+for x in .json _points.csv.gz _k6.log; do echo x > "${out}$x"; done
 EOF2
 chmod +x "$TMP/argv_run.sh"
+argv_keep() { (cd "$TMP" && : > calls.txt && env RUN_EXPERIMENT="$TMP/argv_run.sh" GCP_ENV=t "${@:2}" \
+  loadtests/run_blocks.sh --pause 0 --no-check "$1" > out.txt 2>&1); }  # jak argv, ale bez czyszczenia results/
 argv() { (cd "$TMP" && rm -rf results && : > calls.txt && env RUN_EXPERIMENT="$TMP/argv_run.sh" GCP_ENV=t "${@:2}" \
   loadtests/run_blocks.sh --pause 0 --no-check "$1" > out.txt 2>&1); }
 argv gcp_a1
@@ -140,5 +143,29 @@ check "gcp_smoke: gRPC O3 C2 przy suficie O3 (6000)" 1 "$(grep -c '^grpc O3 C2 r
 check "gcp_smoke: REST O1 C0/C2 przy 12000" 2 "$(grep -c '^rest O1 C[02] rate=12000 ' "$TMP/calls.txt")"
 argv gcp_smoke A1_O3_MAX=7000
 check "gcp_smoke: O3 idzie za A1_O3_MAX" 1 "$(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt")"
+
+# --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
+D=(A1_IFACES=rest A1_OPS=O1 A1_O1_MAX=18000 A1_O1_RAMP=27m)
+argv gcp_a1 "${D[@]}"
+check "dogrywka: 4 przebiegi, wszystkie rest O1 do 18000 w 27m" "4 4" "$(calls) $(grep -c '^rest O1 C[02] .*MAXRATE=18000 RAMP=27m' "$TMP/calls.txt")"
+argv gcp_a1                                   # pełne A1 z sufitem 12000 (24 gotowe)
+(cd "$TMP" && env RUN_EXPERIMENT="$TMP/argv_run.sh" GCP_ENV=t OVERHEAD_S=45 "${D[@]}" loadtests/run_blocks.sh --dry-run gcp_a1 > out.txt 2>&1)
+check "dogrywka --dry-run: do zrobienia 4 (stare z sufitem 12000 nie są gotowe)" tak "$(log_has 'blok gcp_a1: 4 przebiegów, do zrobienia 4')"
+check "dogrywka --dry-run: 4 do przeniesienia, nic nie przeniesione" "4 nie" \
+  "$(grep -c 'inny sufit niż 18000' "$TMP/out.txt") $([ -d "$TMP/results/t/seria_a/ceiling12k" ] && echo tak || echo nie)"
+check "dogrywka --dry-run: szacunek 27 min + narzut (1665 s)" tak "$(grep -q 'rest_O1_ramp_C0_1 *1665s' "$TMP/out.txt" && echo tak || echo nie)"
+argv_keep gcp_a1 "${D[@]}"; rc=$?
+check "dogrywka: kod 0, wykonane 4" "0 4" "$rc $(calls)"
+check "dogrywka: stare rampy w ceiling12k (4 x _meta, .json, punkty, k6.log)" 16 "$(ls "$TMP/results/t/seria_a/ceiling12k" | wc -l)"
+check "dogrywka: w ceiling12k sufit 12000" 4 "$(cat "$TMP"/results/t/seria_a/ceiling12k/*_meta.json | grep -c '"MAXRATE":"12000"')"
+check "dogrywka: w katalogu serii rest O1 z sufitem 18000" 4 "$(cat "$TMP"/results/t/seria_a/rest_O1_ramp_*_meta.json | grep -c '"MAXRATE":"18000"')"
+check "dogrywka: pozostałe 20 przebiegów nietknięte" 20 "$(ls "$TMP"/results/t/seria_a/*_meta.json | grep -vc rest_O1_ramp)"
+check "dogrywka: przeniesienie w logu bloku" 4 "$(grep -c 'sufit 12000: .*ceiling12k' "$TMP/results/blocks_logs/gcp_a1.log")"
+argv_keep gcp_a1 "${D[@]}"
+check "dogrywka powtórzona: gotowe pominięte (0 wywołań)" 0 "$(calls)"
+argv_keep gcp_a1 A1_IFACES=rest A1_OPS=O1             # sufit 12000 znowu: nowe 18000 do ceiling18k
+check "powrót do sufitu 12000: 4 wywołania, ceiling18k z 4 przebiegami" "4 4" "$(calls) $(ls "$TMP"/results/t/seria_a/ceiling18k/*_meta.json | wc -l)"
+argv_keep gcp_a1 "${D[@]}"; rc=$?                      # ceiling12k ma już te nazwy: nie nadpisuje, kod 3
+check "ceiling12k zajęty: kod 3, nic nie uruchomione" "3 0" "$rc $(calls)"
 
 exit $fail

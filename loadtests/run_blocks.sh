@@ -52,7 +52,7 @@ pct() { echo $(( $1 * $2 / 100 )); }
 
 # ---- definicje bloków: każdy przebieg = add <plik_wyniku_bez_rozszerzenia> <szacunek_s> <polecenie> ----
 RUN_OUT=(); RUN_EST=(); RUN_CMD=()
-add() { RUN_OUT+=("$1"); RUN_EST+=("$2"); RUN_CMD+=("$3"); }
+add() { RUN_OUT+=("$1"); RUN_EST+=("$2"); RUN_CMD+=("$3"); RUN_MAX+=("${4:-}"); }  # 4.: sufit rampy (ceil_mismatch)
 RUN_EXPERIMENT=${RUN_EXPERIMENT:-loadtests/run_experiment.sh}  # inny skrypt tylko w testach (loadtests/tests/test_run_blocks.sh)
 exp_cmd() { # env series iface op cfg rep rate [ZMIENNA=wartość ...] -> polecenie run_experiment.sh
   local e=$1 s=$2 i=$3 o=$4 c=$5 r=$6 rt=$7; shift 7
@@ -60,7 +60,7 @@ exp_cmd() { # env series iface op cfg rep rate [ZMIENNA=wartość ...] -> polece
 }
 
 define_block() {
-  RUN_OUT=(); RUN_EST=(); RUN_CMD=()
+  RUN_OUT=(); RUN_EST=(); RUN_CMD=(); RUN_MAX=()
   case "$1" in
     smoke) # test działania run_blocks.sh: 2 krótkie przebiegi
       local T="WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const"
@@ -179,13 +179,15 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
     gcp_a1) # A1 na GCP: nachylenie jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX (12000) w A1_O1_RAMP (18m; lokalnie
       # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (6000) w A1_O3_RAMP (9m;
       # było 4000/6m: REST O3 przy 2 CPU zużywał ~1 rdzeń przy 3940 RPS, więc przy APP_CPUS=1 nasyciłby się na suficie);
-      # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs
+      # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs.
+      # Dogrywka części kombinacji: A1_IFACES (rest graphql grpc), A1_OPS (O1 O3), np. REST O1 z wyższym sufitem.
+      # Gotowe rampy z innym sufitem (params.MAXRATE) trafiają przed blokiem do seria_a/ceiling<N>k/ (park_ceiling).
       local e=$GCP_ENV r c o i max ramp
-      for r in 1 2; do for c in C0 C2; do for o in O1 O3; do for i in rest graphql grpc; do
+      for r in 1 2; do for c in C0 C2; do for o in ${A1_OPS:-O1 O3}; do for i in ${A1_IFACES:-rest graphql grpc}; do
         if [ "$o" = O1 ]; then max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; else max=${A1_O3_MAX:-6000}; ramp=${A1_O3_RAMP:-9m}; fi
         [[ "$ramp" =~ ^[0-9]+m$ ]] || { echo "A1_*_RAMP podawaj w minutach (np. 12m)" >&2; return 1; }
         add "results/$e/seria_a/${i}_${o}_ramp_${c}_${r}" $(( ${ramp%m} * 60 + OVERHEAD_S )) \
-          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")"
+          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")" "$max"
       done; done; done; done ;;
 
     gcp_a2) # A2 na GCP (jakość docelowa): 70% SAT (z $RATES, czyli A1 na GCP), A2_CFGS (C0 C1 C2 C3 C4 C5),
@@ -251,6 +253,9 @@ gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LI
 }
 
 # done_run, cpu_conflict: lib/runlib.sh
+ready() { # ready <k>: przebieg gotowy (done_run) i, dla rampy, z bieżącym sufitem
+  done_run "${RUN_OUT[$1]}" && ! { [ -n "${RUN_MAX[$1]}" ] && ceil_mismatch "${RUN_OUT[$1]}" "${RUN_MAX[$1]}"; }
+}
 
 gate_appcpu() { # bramka po gcp_smoke: kontener aplikacji z limitem APP_CPUS i GOMAXPROCS = APP_CPUS w każdym przebiegu
   local k m want=${APP_CPUS:-2} bad=0 v
@@ -281,9 +286,6 @@ for B in "${BLOCKS[@]}"; do
   define_block "$B" || exit 2
   LOG=$LOGDIR/$B.log; ST=$LOGDIR/$B.tsv
   total=0; todo=0; BAD=()
-  for k in "${!RUN_OUT[@]}"; do done_run "${RUN_OUT[$k]}" || { total=$((total + RUN_EST[k])); todo=$((todo + 1)); }; done
-  msg="== blok $B: ${#RUN_OUT[@]} przebiegów, do zrobienia $todo, szacunek $((total / 60)) min"
-  echo "$msg"
   conflicts=(); for k in "${!RUN_OUT[@]}"; do cpu_conflict "${RUN_OUT[$k]}" && conflicts+=("${RUN_OUT[$k]#results/}"); done
   if [ ${#conflicts[@]} -gt 0 ]; then
     echo "BŁĄD: ${#conflicts[@]} gotowych przebiegów bloku $B ma inny limit CPU aplikacji niż APP_CPUS=${APP_CPUS:-2}" >&2
@@ -291,9 +293,19 @@ for B in "${BLOCKS[@]}"; do
     printf "      %s\n" "${conflicts[@]:0:5}" >&2
     RC_ALL=3; break
   fi
+  # rampy z innym sufitem niż bieżący: poza katalog serii (w --dry-run tylko informacja; liczone jako do zrobienia)
+  for k in "${!RUN_OUT[@]}"; do
+    [ -n "${RUN_MAX[k]}" ] && ceil_mismatch "${RUN_OUT[$k]}" "${RUN_MAX[k]}" || continue
+    if [ "$DRY" = 1 ]; then echo "   inny sufit niż ${RUN_MAX[k]}, do przeniesienia do ceiling*/: ${RUN_OUT[$k]#results/}"
+    elif ! park_ceiling "${RUN_OUT[$k]}" | tee -a "$LOG"; then RC_ALL=3; break 2
+    fi
+  done
+  for k in "${!RUN_OUT[@]}"; do ready "$k" || { total=$((total + RUN_EST[k])); todo=$((todo + 1)); }; done
+  msg="== blok $B: ${#RUN_OUT[@]} przebiegów, do zrobienia $todo, szacunek $((total / 60)) min"
+  echo "$msg"
   if [ "$DRY" = 1 ]; then
     for k in "${!RUN_OUT[@]}"; do
-      done_run "${RUN_OUT[$k]}" && s=gotowy || s="$((RUN_EST[k]))s"
+      ready "$k" && s=gotowy || s="$((RUN_EST[k]))s"
       printf "   %-60s %s\n" "${RUN_OUT[$k]#results/}" "$s"
     done
     continue
