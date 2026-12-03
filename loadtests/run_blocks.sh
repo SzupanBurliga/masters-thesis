@@ -246,7 +246,18 @@ gate_gencpu() { # bramka po gcp_smoke: 90. percentyl CPU generatora < GEN_CPU_LI
   return $bad
 }
 
-# done_run: lib/runlib.sh
+# done_run, cpu_conflict: lib/runlib.sh
+
+gate_appcpu() { # bramka po gcp_smoke: kontener aplikacji z limitem APP_CPUS i GOMAXPROCS = APP_CPUS w każdym przebiegu
+  local k m want=${APP_CPUS:-2} bad=0 v
+  for k in "${!RUN_OUT[@]}"; do
+    m="${RUN_OUT[$k]}_meta.json"; [ -f "$m" ] || { bad=1; continue; }
+    v=$(jq -r '"\(.app_cpus // "null") \(.app_nano_cpus // "null") \(.app_gomaxprocs // "null")"' "$m")
+    printf "   CPU aplikacji %-46s app_cpus/NanoCpus/GOMAXPROCS = %s\n" "${RUN_OUT[$k]#results/}" "$v"
+    [ "$v" = "$want $((want * 1000000000)) $want" ] || bad=1
+  done
+  return $bad
+}
 
 gate_complete() { # bramka po gcp_smoke: każdy przebieg bloku zakończony OK (w tej sesji) i z _meta.json z k6_exit 0
   local k bad=0 b
@@ -269,6 +280,13 @@ for B in "${BLOCKS[@]}"; do
   for k in "${!RUN_OUT[@]}"; do done_run "${RUN_OUT[$k]}" || { total=$((total + RUN_EST[k])); todo=$((todo + 1)); }; done
   msg="== blok $B: ${#RUN_OUT[@]} przebiegów, do zrobienia $todo, szacunek $((total / 60)) min"
   echo "$msg"
+  conflicts=(); for k in "${!RUN_OUT[@]}"; do cpu_conflict "${RUN_OUT[$k]}" && conflicts+=("${RUN_OUT[$k]#results/}"); done
+  if [ ${#conflicts[@]} -gt 0 ]; then
+    echo "BŁĄD: ${#conflicts[@]} gotowych przebiegów bloku $B ma inny limit CPU aplikacji niż APP_CPUS=${APP_CPUS:-2}" >&2
+    echo "      (zostałyby pominięte jako gotowe); odsuń je, np. mv results/<env> results/<env>_app<n>cpu:" >&2
+    printf "      %s\n" "${conflicts[@]:0:5}" >&2
+    RC_ALL=3; break
+  fi
   if [ "$DRY" = 1 ]; then
     for k in "${!RUN_OUT[@]}"; do
       done_run "${RUN_OUT[$k]}" && s=gotowy || s="$((RUN_EST[k]))s"
@@ -335,6 +353,10 @@ for B in "${BLOCKS[@]}"; do
       echo "bramka smoke: NIE (przebieg z błędem albo bez _meta.json) — zatrzymuję kolejne bloki" | tee -a "$LOG"; RC_ALL=4; break
     fi
     echo "bramka smoke: OK (wszystkie przebiegi z _meta.json, k6_exit 0)" | tee -a "$LOG"
+    if gate_appcpu | tee -a "$LOG"; [ "${PIPESTATUS[0]}" != 0 ]; then
+      echo "bramka CPU aplikacji: NIE (oczekiwano APP_CPUS=${APP_CPUS:-2}, GOMAXPROCS=${APP_CPUS:-2}) — zatrzymuję kolejne bloki" | tee -a "$LOG"; RC_ALL=4; break
+    fi
+    echo "bramka CPU aplikacji: OK (${APP_CPUS:-2} CPU, GOMAXPROCS ${APP_CPUS:-2})" | tee -a "$LOG"
     if gate_gencpu | tee -a "$LOG"; [ "${PIPESTATUS[0]}" = 0 ]; then
       echo "bramka CPU generatora: OK (p90 < ${GEN_CPU_LIMIT}%)" | tee -a "$LOG"
     else

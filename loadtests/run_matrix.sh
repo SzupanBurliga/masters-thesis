@@ -19,6 +19,7 @@ run() { # series iface op cfg rep rate  (zmienne TAG itd. w środowisku)
   local series=$1 iface=$2 op=$3 cfg=$4 rep=$5 rate=$6 tag=${TAG:-$3}
   local f="results/${ENVNAME}/${series}/${iface}_${tag}_${cfg}_${rep}" try=0 rc
   # gotowy = _meta.json z k6_exit 0; sam .json nie wystarcza (k6 zapisuje go także po przerwaniu Ctrl+C)
+  if cpu_conflict "$f"; then echo "BŁĄD: $f ma inny limit CPU aplikacji niż APP_CPUS=${APP_CPUS:-2} (odsuń wyniki)" >&2; exit 3; fi
   if done_run "$f"; then echo "pomijam $f"; return; fi
   while :; do
     if ! loadtests/run_experiment.sh "$ENVNAME" "$series" "$iface" "$op" "$cfg" "$rep" "$rate"; then

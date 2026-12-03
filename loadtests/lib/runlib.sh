@@ -20,6 +20,14 @@ done_run() { # done_run <wynik_bez_rozszerzenia>: 0 = przebieg gotowy (_meta.jso
   grep -qs '"k6_exit":0[,}]' "$1_meta.json"
 }
 
+cpu_conflict() { # cpu_conflict <wynik>: 0 (konflikt), gdy gotowy przebieg ma inny limit CPU aplikacji niż bieżący APP_CPUS.
+  # Brak app_cpus w _meta.json = 2 (wszystkie przebiegi sprzed parametru APP_CPUS miały aplikację z 2 CPU).
+  # Taki przebieg done_run uznałby za gotowy i pominął, mieszając wyniki z różnych konfiguracji sprzętowych.
+  done_run "$1" || return 1
+  local c; c=$(jq -r '.app_cpus // 2' "$1_meta.json" 2>/dev/null) || return 1
+  [ "$c" != "${APP_CPUS:-2}" ]
+}
+
 check_disturbed() { # check_disturbed <wynik>: 0 = w porządku / nie dotyczy, 4 = zakłócony, 5 = brak Pythona, inne = błąd
   if [ ! -x "$PY" ]; then echo "UWAGA: brak $PY — pomijam sprawdzenie zakłóceń $1" >&2; return 5; fi
   "$PY" analysis/check_run.py "$1"

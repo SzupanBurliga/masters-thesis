@@ -7,10 +7,14 @@
 #   3. wyniki do gs://$BUCKET/results co 15 min i na końcu; stan w gs://$BUCKET/status.txt;
 #   4. trap EXIT (także błąd, Ctrl+C w tmux, przerwanie spot): kopia wyników, stop serwera, wyłączenie generatora.
 # Wymaga zmiennych: SERVER BUCKET ZONE SERVER_NAME GEN_NAME; KEEP_RUNNING=1 = bez wyłączania (diagnostyka).
+# APP_CPUS: limit CPU aplikacji (domyślnie tu 1).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 : "${SERVER:?}" "${BUCKET:?}" "${ZONE:?}" "${SERVER_NAME:?}" "${GEN_NAME:?}"
 export SERVER OVERHEAD_S=${OVERHEAD_S:-45} GCP_ENV=${GCP_ENV:-gcp}
+# aplikacja na GCP: 1 CPU (A1 z 2 CPU nie nasyciła się do sufitu rampy: O1 12 000, O3 4 000 RPS); lokalnie 2.
+# Zmiana: gcp_run.sh --set APP_CPUS=<n>. Sprawdzane w każdym przebiegu (run_experiment.sh) i w bramce gcp_smoke.
+export APP_CPUS=${APP_CPUS:-1}
 RATES=loadtests/rates_gcp.env; [ -f "$RATES" ] || RATES=loadtests/rates.env
 mkdir -p "results/$GCP_ENV"
 ST=results/$GCP_ENV/controller_status.txt
@@ -43,7 +47,7 @@ trap 'echo "przerwano — kończę po bieżącym kroku" >&2' INT   # Ctrl+C w tm
 trap 'exit 143' TERM                                            # wyłączanie maszyny (np. przerwanie spot)
 
 touch "$ST.start"
-status "START na $(hostname): $* (serwer $SERVER, rates $RATES, commit $(sed -n 1p .bench_commit 2>/dev/null))"
+status "START na $(hostname): $* (serwer $SERVER, rates $RATES, APP_CPUS $APP_CPUS, commit $(sed -n 1p .bench_commit 2>/dev/null))"
 ( while sleep 900; do sync_results; done ) & SYNC_PID=$!
 
 loadtests/run_blocks.sh --reset-db --rates "$RATES" "$@"

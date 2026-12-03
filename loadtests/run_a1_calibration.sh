@@ -17,7 +17,7 @@ OUTDIR=results/${ENVNAME}/seria_a; mkdir -p "$OUTDIR"
 # config.txt opisuje kalibrację C0 (wersjonowany); inne konfiguracje dopisują się do config_<CFG>.txt
 CONF=results/${ENVNAME}/config.txt; [ "$CFG" = C0 ] || CONF=results/${ENVNAME}/config_${CFG}.txt
 source loadtests/lib/runlib.sh; bench_commit  # COMMIT: z git lub z .bench_commit (kopia bez .git)
-echo "CFG=${CFG} PG_CPUS=${PG_CPUS} app_cpus=2 data=$(date -Iseconds) commit=${COMMIT:0:7} ifaces=${IFACES// /,} ops=${OPS// /,} reps=${REPS// /,}" >> "$CONF"
+echo "CFG=${CFG} PG_CPUS=${PG_CPUS} app_cpus=${APP_CPUS:-2} data=$(date -Iseconds) commit=${COMMIT:0:7} ifaces=${IFACES// /,} ops=${OPS// /,} reps=${REPS// /,}" >> "$CONF"
 
 $DC up -d --force-recreate postgres >/dev/null
 for _ in $(seq 30); do [ "$($DC ps -q postgres | xargs docker inspect -f '{{.State.Health.Status}}')" = healthy ] && break; sleep 2; done
@@ -25,6 +25,7 @@ for _ in $(seq 30); do [ "$($DC ps -q postgres | xargs docker inspect -f '{{.Sta
 for rep in $REPS; do for op in $OPS; do for iface in $IFACES; do
   case $op in O1) MAXRATE=8000; RAMP=12m;; O3) MAXRATE=4000; RAMP=6m;; esac
   out="${OUTDIR}/${iface}_${op}_ramp_${CFG}_${rep}"
+  if cpu_conflict "$out"; then echo "BŁĄD: $out ma inny limit CPU aplikacji niż APP_CPUS=${APP_CPUS:-2} (odsuń wyniki)" >&2; exit 3; fi
   done_run "$out" && { echo "pomijam $out"; continue; }
   MODE=ramp RAMP=$RAMP MAXRATE=$MAXRATE WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${op}_ramp" \
     loadtests/run_experiment.sh "$ENVNAME" seria_a "$iface" "$op" "$CFG" "$rep" 100 || echo "BŁĄD: $out" >> "results/${ENVNAME}/failed.txt"

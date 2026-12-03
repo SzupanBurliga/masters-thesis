@@ -23,12 +23,18 @@
                    │
    ┌───────────────┴────────── europe-west1-<strefa>, VPC thesis-bench-net 10.10.0.0/24 ─────────────┐
    │  generator 10.10.0.20: n2-highcpu-32 (spot)        serwer 10.10.0.10: n2-highcpu-8 (spot)       │
-   │  k6, kontroler remote_run.sh (tmux), seed, ──IP wewn.──▶ Docker: app (2 CPU, 2 GB)              │
+   │  k6, kontroler remote_run.sh (tmux), seed, ──IP wewn.──▶ Docker: app (1 CPU*, 2 GB)             │
    │  vmstat -> *_gencpu.txt              ──ssh──────────▶   Postgres 16 (3 CPU, 2 GB)               │
    │        │                                                docker stats + vmstat -> *_hostcpu.txt  │
    │        └──▶ gs://<projekt>-thesis-bench-results (wyniki, status.txt)                           │
    └───────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+\* Limit CPU aplikacji: `APP_CPUS` (docker compose `cpus` i `GOMAXPROCS`), na GCP 1 (`remote_run.sh`; zmiana:
+`gcp_run.sh --set APP_CPUS=<n>`), lokalnie 2. Kalibracja A1 z 2 CPU nie nasyciła się do sufitu rampy (O1 12 000,
+O3 4 000 RPS), więc wąskim gardłem nie była aplikacja. Limit i GOMAXPROCS są sprawdzane przed k6 w każdym przebiegu
+i w bramce po `gcp_smoke`, zapisywane w `_meta.json` (`app_cpus`, `app_nano_cpus`, `app_gomaxprocs`). Gotowe wyniki
+z innym `APP_CPUS` w katalogu bloku zatrzymują `run_blocks.sh` (kod 3), zamiast zostać pominięte jako gotowe.
 
 Obie maszyny: Ubuntu 24.04, `min_cpu_platform = "Intel Ice Lake"`, ta sama strefa, dysk pd-balanced 30 GB,
 `instance_termination_action = STOP`, `max_run_duration = 12 h`. Konto usługi ma uprawnienia tylko do tych dwóch maszyn

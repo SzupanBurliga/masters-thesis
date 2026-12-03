@@ -55,4 +55,16 @@ check "done_run: _meta.json z k6_exit 99" do_zrobienia "$(dr k6fail)"
 check "done_run: pusty _meta.json" do_zrobienia "$(dr pusty)"
 check "done_run: brak jakichkolwiek plików" do_zrobienia "$(dr nie_ma)"
 
+# cpu_conflict: gotowy przebieg z innym limitem CPU aplikacji niż APP_CPUS (brak app_cpus = 2)
+cc() { (cd "$TMP/dr" && APP_CPUS=$2 bash -c "source '$LIB'; cpu_conflict '$1'" && echo konflikt || echo brak); }
+echo '{"k6_exit":0,"app_cpus":1}' > "$TMP/dr/c1_meta.json"
+echo '{"k6_exit":99,"app_cpus":1}' > "$TMP/dr/c1fail_meta.json"
+check "cpu_conflict: app_cpus 1, APP_CPUS=1" brak "$(cc c1 1)"
+check "cpu_conflict: app_cpus 1, APP_CPUS=2" konflikt "$(cc c1 2)"
+check "cpu_conflict: brak app_cpus (stary = 2), APP_CPUS=1" konflikt "$(cc ok 1)"
+check "cpu_conflict: brak app_cpus (stary = 2), APP_CPUS=2" brak "$(cc ok 2)"
+check "cpu_conflict: brak app_cpus, APP_CPUS nieustawione (2)" brak "$(cc ok '')"
+check "cpu_conflict: k6_exit 99 (do powtórki, nie konflikt)" brak "$(cc c1fail 2)"
+check "cpu_conflict: bez _meta.json" brak "$(cc bez_meta 1)"
+
 exit $fail
