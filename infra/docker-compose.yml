@@ -20,10 +20,14 @@ services:
 
   app-rest:
     build: { context: ../app, args: { CMD: rest } }
-    cpus: "2"
+    # limit CPU aplikacji: APP_CPUS (domyślnie 2 = wszystkie wyniki lokalne; na GCP 1, ustawia remote_run.sh);
+    # GOMAXPROCS = APP_CPUS jawnie: Go >= 1.25 liczy go z limitu cgroup, ale z minimum 2 (przy 1 CPU byłoby 2);
+    # zapis w _meta.json: app_cpus, app_nano_cpus, app_gomaxprocs. APP_CPUS musi być liczbą całkowitą.
+    cpus: ${APP_CPUS:-2}
     mem_limit: 2g
     ports: [ "8443:8443", "9101:9100" ]
     environment: &appenv
+      GOMAXPROCS: ${APP_CPUS:-2}
       DB_URL: postgres://postgres:test@postgres:5432/shop
       JWT_SECRET: ${JWT_SECRET:-thesis-secret}
       TLS_ENABLED: ${TLS_ENABLED:-false}
@@ -45,7 +49,7 @@ services:
 
   app-graphql:
     build: { context: ../app, args: { CMD: graphql } }
-    cpus: "2"
+    cpus: ${APP_CPUS:-2}
     mem_limit: 2g
     ports: [ "8444:8444", "9102:9100" ]
     environment:
@@ -57,7 +61,7 @@ services:
 
   app-grpc:
     build: { context: ../app, args: { CMD: grpc } }
-    cpus: "2"
+    cpus: ${APP_CPUS:-2}
     mem_limit: 2g
     ports: [ "8445:8445", "9103:9100" ]
     environment:

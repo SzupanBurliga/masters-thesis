@@ -32,6 +32,10 @@ esac
 export TLS_ENABLED=${FL[0]} AUTH_ENABLED=${FL[1]} VALIDATION_ENABLED=${FL[2]} RATELIMIT_ENABLED=${FL[3]} COMPLEXITY_ENABLED=${FL[4]}
 
 case "$IFACE" in rest) PORT=8443;; graphql) PORT=8444;; grpc) PORT=8445;; *) echo "zły interfejs" >&2; exit 2;; esac
+MPORT=$((PORT + 658))  # port metryk aplikacji na hoście: 9101/9102/9103 (infra/docker-compose.yml)
+# limit CPU aplikacji (docker compose cpus) i GOMAXPROCS: domyślnie 2 (wyniki lokalne), na GCP 1 (remote_run.sh)
+APP_CPUS=${APP_CPUS:-2}
+[[ "$APP_CPUS" =~ ^[1-9][0-9]*$ ]] || { echo "APP_CPUS musi być dodatnią liczbą całkowitą (jest: $APP_CPUS)" >&2; exit 2; }
 CTR="infra-app-${IFACE}-1"
 OUTDIR="results/${ENVNAME}/${SERIES}"; mkdir -p "$OUTDIR"
 OUT="${OUTDIR}/${IFACE}_${TAG}_${CFG}_${REP}"
@@ -48,7 +52,7 @@ else
 fi
 # zmienne docker compose przekazywane jawnie (przez ssh środowisko się nie dziedziczy)
 DCENV="TLS_ENABLED=$TLS_ENABLED AUTH_ENABLED=$AUTH_ENABLED VALIDATION_ENABLED=$VALIDATION_ENABLED"
-DCENV+=" RATELIMIT_ENABLED=$RATELIMIT_ENABLED COMPLEXITY_ENABLED=$COMPLEXITY_ENABLED PG_CPUS=${PG_CPUS:-3}"
+DCENV+=" RATELIMIT_ENABLED=$RATELIMIT_ENABLED COMPLEXITY_ENABLED=$COMPLEXITY_ENABLED PG_CPUS=${PG_CPUS:-3} APP_CPUS=$APP_CPUS"
 for v in PG_PRELOAD JWT_SECRET HTTP2_ENABLED RATELIMIT_RPS RATELIMIT_BURST MAX_BODY_BYTES MAX_DEPTH MAX_COST; do
   [ -n "${!v:-}" ] && DCENV+=" $v=${!v}"
 done
@@ -98,6 +102,19 @@ srv "$DC --profile $IFACE down >/dev/null 2>&1 || true"
 srv "$DC --profile $IFACE up -d app-${IFACE} >/dev/null"
 DB_URL="postgres://postgres:test@${TARGET}:5432/shop" ./bin/seed > "${OUT}_seed.txt"
 WAIT_HOST=$TARGET loadtests/wait_ready.sh "$IFACE"
+# Faktyczny limit CPU kontenera aplikacji i GOMAXPROCS procesu Go (metryka go_sched_gomaxprocs_threads); niezgodność
+# z APP_CPUS = błąd przygotowania (kod 3: run_blocks.sh zatrzymuje wszystko), zanim k6 zacznie mierzyć.
+APP_NANO_CPUS=$(srv "docker inspect -f '{{.HostConfig.NanoCpus}}' $CTR" 2>/dev/null || true)
+APP_GOMAXPROCS=""
+for _ in 1 2 3 4 5; do  # serwer metryk startuje w osobnej gorutynie, chwilę po porcie API
+  APP_GOMAXPROCS=$(srv "curl -fsS --max-time 5 http://localhost:$MPORT/metrics" 2>/dev/null | awk '/^go_sched_gomaxprocs_threads /{print $2; exit}' || true)
+  [ -n "$APP_GOMAXPROCS" ] && break; sleep 1
+done
+if [ "$APP_NANO_CPUS" != "$((APP_CPUS * 1000000000))" ] || [ "$APP_GOMAXPROCS" != "$APP_CPUS" ]; then
+  echo "BŁĄD: kontener $CTR: NanoCpus=${APP_NANO_CPUS:-?}, GOMAXPROCS=${APP_GOMAXPROCS:-?}, oczekiwano APP_CPUS=$APP_CPUS" >&2
+  srv "$DC --profile $IFACE down >/dev/null 2>&1 || true"
+  exit 3
+fi
 
 # Próbkowanie zasobów po stronie serwera: docker stats aplikacji i bazy (~co 1 s) oraz vmstat całej maszyny serwera.
 # setsid + przekierowania: pętle w tle odłączone od sesji ssh (inaczej ssh czekałby na ich wyjście).
@@ -166,6 +183,7 @@ cat > "${OUT}_meta.json" <<JSON
  "flags":{"TLS":${TLS_ENABLED},"AUTH":${AUTH_ENABLED},"VALIDATION":${VALIDATION_ENABLED},"RATELIMIT":${RATELIMIT_ENABLED},"COMPLEXITY":${COMPLEXITY_ENABLED}},
  "params":{"WARMUP":"${WARMUP}","DURATION":"${DURATION}","COOLDOWN":"${COOLDOWN}","ATTACK_RATE":"${ATTACK_RATE:-}","LEGIT_RATE":"${LEGIT_RATE:-}","SIZE":"${SIZE:-}","VARIANT":"${VARIANT:-}","LEVEL":"${LEVEL:-}","LEGIT_ONLY":"${LEGIT_ONLY:-}","ATTACK_DUR":"${ATTACK_DUR:-}","RECOVER":"${RECOVER:-}","BG_RATE":"${BG_RATE:-}","BIG_RATE":"${BIG_RATE:-}","MODE":"${MODE:-}","RAMP":"${RAMP:-}","MAXRATE":"${MAXRATE:-}"},
  "commit":"${COMMIT}","dirty":"${DIRTY}","server":"${SERVER:-local}",
+ "app_cpus":${APP_CPUS},"app_nano_cpus":${APP_NANO_CPUS},"app_gomaxprocs":${APP_GOMAXPROCS},"pg_cpus":${PG_CPUS:-3},
  "monitoring":${MONITORING},"host":"$(hostname)","start":"${START}","end":"${END}","k6_exit":${K6RC},"oom_killed":"${OOM}","restart_count":"${RESTARTS}",
  "host_cpu_busy_mean":${HOSTCPU_MEAN},"host_cpu_busy_max":${HOSTCPU_MAX},
  "gen_cpu_busy_mean":${GENCPU_MEAN},"gen_cpu_busy_max":${GENCPU_MAX},"gen_cpu_busy_p90":${GENCPU_P90}}
