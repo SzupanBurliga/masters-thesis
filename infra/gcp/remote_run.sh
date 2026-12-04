@@ -19,7 +19,7 @@ RATES=loadtests/rates_gcp.env; [ -f "$RATES" ] || RATES=loadtests/rates.env
 # dysk generatora jest trwały: wyniki z innym APP_CPUS (np. A1 z 2 CPU, 2 XII 2026) poza results/, żeby sync_results
 # nie przywrócił ich w kubełku i żeby run_blocks.sh nie zatrzymał się na nich kodem 3 (kopia jest w kubełku/laptopie)
 source loadtests/lib/runlib.sh
-ARCH=$(archive_other_cpus "$HOME/results_old/$(date +%Y%m%d_%H%M%S)_app_cpus_inne" "$GCP_ENV" "${GCP_ENV}_smoke")
+ARCH=$(archive_other_cpus "$HOME/results_old/$(date +%Y%m%d_%H%M%S)_app_cpus_inne" "$GCP_ENV" "${GCP_ENV}_smoke" "${GCP_ENV}_bmini")
 mkdir -p "results/$GCP_ENV"
 ST=results/$GCP_ENV/controller_status.txt
 

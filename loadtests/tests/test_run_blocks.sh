@@ -158,6 +158,18 @@ check "gcp_a2 A2_FRAC=0.7: 70% SAT (REST O1 4900)" 1 "$(grep -c '^rest O1 C0 rat
 argv gcp_a2 A2_CFGS=C0 A2_REPS=1 A2_FRAC=50; rc=$?
 check "gcp_a2 A2_FRAC=50: zła definicja (kod 2)" 2 $rc
 
+# --- seria B "ten sam napastnik": stałe tempo ataku O3, legalni 30% SAT danego interfejsu
+argv gcp_b
+check "gcp_b: 27 przebiegów (3 powt. x 3 interfejsy x C0/C4/C5), napastnik 6000/s" "27 27" "$(calls) $(grep -c ' O3 C[045] .*ATK=6000 ' "$TMP/calls.txt")"
+check "gcp_b: legalni 30% SAT O3 (REST 669, GraphQL 321, gRPC 459)" "9 9 9" \
+  "$(grep -c '^rest .*LR=669 LOP=O3' "$TMP/calls.txt") $(grep -c '^graphql .*LR=321 LOP=O3' "$TMP/calls.txt") $(grep -c '^grpc .*LR=459 LOP=O3' "$TMP/calls.txt")"
+check "gcp_b: oś 120/300/180 s, katalog seria_b" "27 27" "$(grep -c 'LO=120 AD=300 RC=180' "$TMP/calls.txt") $(grep -c -- '-> results/t/seria_b/[a-z]*_O3_atk6000_C[045]_[123]$' "$TMP/calls.txt")"
+argv gcp_b B_ATTACK_RATES="6000 3000" B_LEGIT_OP=O1
+check "gcp_b: drugi poziom 3000/s i legalni O1 (REST 30% z 7000 = 2100)" "54 27 18" \
+  "$(calls) $(grep -c 'ATK=3000 ' "$TMP/calls.txt") $(grep -c '^rest .*LR=2100 LOP=O1' "$TMP/calls.txt")"
+argv gcp_b_mini
+check "gcp_b_mini: 9 przebiegów, 1 powt., oś 60/120/90 s, osobny katalog t_bmini" "9 9 9" \
+  "$(calls) $(grep -c 'LO=60 AD=120 RC=90' "$TMP/calls.txt") $(grep -c -- '-> results/t_bmini/seria_b/.*_1$' "$TMP/calls.txt")"
 
 # --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
 D=(A1_IFACES=rest A1_OPS=O1 A1_O1_MAX=18000 A1_O1_RAMP=27m)

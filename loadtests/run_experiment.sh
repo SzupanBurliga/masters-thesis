@@ -146,7 +146,7 @@ if [ -n "$SERVER" ]; then vmstat -t "${VMSTAT_INTERVAL:-5}" > "${OUT}_gencpu.txt
 START=$(date -Iseconds)
 # parametry scenariuszy przekazywane jawnie (nie polegamy na dziedziczeniu środowiska)
 EXTRA=()
-for v in MODE RAMP MAXRATE LEGIT_RATE ATTACK_RATE LEGIT_ONLY ATTACK_DUR RECOVER BG_RATE BIG_RATE SIZE VARIANT LEVEL; do
+for v in MODE RAMP MAXRATE LEGIT_OP LEGIT_RATE ATTACK_RATE LEGIT_ONLY ATTACK_DUR RECOVER BG_RATE BIG_RATE SIZE VARIANT LEVEL; do
   [ -n "${!v:-}" ] && EXTRA+=(-e "$v=${!v}")
 done
 set +e

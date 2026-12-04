@@ -17,7 +17,7 @@
 # - --rates PLIK: punkty nasycenia SAT_* (domyślnie loadtests/rates.env; na GCP loadtests/rates_gcp.env).
 #
 # Bloki: smoke, smoke2, pilot_bcd, pilot_bcd2, d_rate_cal, variability, variability_extra, pilot_a2_rep2, a1_tls,
-#        gcp_smoke, gcp_a1, gcp_a2, gcp_b_mini (GCP: infra/gcp/README.md; tryb dwóch maszyn przez SERVER=<IP serwera>)
+#        gcp_smoke, gcp_a1, gcp_a2, gcp_b, gcp_b_mini (GCP: infra/gcp/README.md; tryb dwóch maszyn przez SERVER=<IP serwera>)
 # Przykład: loadtests/run_blocks.sh --max-hours 2.5 --pause 15 pilot_bcd
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -221,15 +221,24 @@ for r in range(1, reps + 1):
           "" "$frac"
       done < <(grep -v '^#' "$ord") ;;
 
-    gcp_b_mini) # mini seria B: 1 wariant (B_OP x B_MULT nasycenia, domyślnie O3 x5), C0/C4/C5, 2 powtórzenia, 3 interfejsy;
-      # legalni 30% SAT; oś czasu skrócona: B_LEGIT_ONLY 60 s, B_ATTACK_DUR 120 s, B_RECOVER 90 s (pełna: 120/300/180)
+    gcp_b|gcp_b_mini) # seria B, "ten sam napastnik": stałe tempo ataku ciężkim zapytaniem B_OP (O3) dla wszystkich
+      # interfejsów, B_ATTACK_RATES (domyślnie ATTACK_RATE_B = 6000/s; drugi poziom: --set B_ATTACK_RATES="6000 3000"),
+      # jeden token napastnika; legalni = 30% SAT danego interfejsu dla B_LEGIT_OP (domyślnie O3, jak napastnik), wiele
+      # tokenów; C0/C4/C5 (B_CFGS); oś przed/atak/po: B_LEGIT_ONLY/B_ATTACK_DUR/B_RECOVER.
+      # gcp_b: 120/300/180 s, B_REPS (3) powtórzenia, wyniki results/<env>/seria_b.
+      # gcp_b_mini (pilotaż): 60/120/90 s, 1 powtórzenie, osobny katalog results/<env>_bmini/seria_b (nie liczy się jako
+      #   gotowy przebieg pełnej serii). Kolejność: powt. -> tempo ataku -> interfejs -> konfiguracja.
       need_sat || return 1
-      local e=$GCP_ENV op=${B_OP:-O3} mult=${B_MULT:-5} lo=${B_LEGIT_ONLY:-60} ad=${B_ATTACK_DUR:-120} rc=${B_RECOVER:-90} r i c s
-      for r in 1 2; do for i in rest graphql grpc; do for c in C0 C4 C5; do
-        s=$(sat "$i" "$op")
-        add "results/$e/seria_b/${i}_${op}_x${mult}_${c}_${r}" $((lo + ad + rc + OVERHEAD_S)) \
-          "$(exp_cmd "$e" seria_b "$i" "$op" "$c" "$r" "$(pct "$s" 30)" TAG="${op}_x${mult}" LEGIT_RATE="$(pct "$s" 30)" ATTACK_RATE=$((s * mult)) LEGIT_ONLY="$lo" ATTACK_DUR="$ad" RECOVER="$rc")"
-      done; done; done ;;
+      local e=$GCP_ENV op=${B_OP:-O3} lop=${B_LEGIT_OP:-O3} cfgs=${B_CFGS:-C0 C4 C5} rates=${B_ATTACK_RATES:-${ATTACK_RATE_B:-6000}}
+      local lo ad rc reps r a i c lr
+      if [ "$1" = gcp_b_mini ]; then e=${GCP_ENV}_bmini; lo=${B_LEGIT_ONLY:-60}; ad=${B_ATTACK_DUR:-120}; rc=${B_RECOVER:-90}; reps=${B_REPS:-1}
+      else lo=${B_LEGIT_ONLY:-120}; ad=${B_ATTACK_DUR:-300}; rc=${B_RECOVER:-180}; reps=${B_REPS:-3}; fi
+      for r in $(seq "$reps"); do for a in $rates; do for i in rest graphql grpc; do for c in $cfgs; do
+        [[ "$a" =~ ^[1-9][0-9]*$ ]] || { echo "B_ATTACK_RATES: zła wartość $a" >&2; return 1; }
+        lr=$(pct "$(sat "$i" "$lop")" 30)
+        add "results/$e/seria_b/${i}_${op}_atk${a}_${c}_${r}" $((lo + ad + rc + OVERHEAD_S)) \
+          "$(exp_cmd "$e" seria_b "$i" "$op" "$c" "$r" "$lr" TAG="${op}_atk${a}" LEGIT_OP="$lop" LEGIT_RATE="$lr" ATTACK_RATE="$a" LEGIT_ONLY="$lo" ATTACK_DUR="$ad" RECOVER="$rc")"
+      done; done; done; done ;;
 
     *) echo "nieznany blok: $1" >&2; return 1 ;;
   esac

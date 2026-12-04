@@ -128,8 +128,13 @@ Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.s
   w C0 i A2 mierzyłoby wtedy jej nasycenie zamiast narzutu. Dochodzi niepewność samego SAT (rozrzut powtórzeń A1 5–12%,
   inna maszyna fizyczna w każdej sesji). 50% zostawia zapas na oba efekty. Gotowe przebiegi A2 z inną frakcją
   `run_blocks.sh` zatrzymuje kodem 3 (nie pomija ich jako gotowych); brak `LOAD_FRAC` w `_meta.json` oznacza 0.7.
-- **Wariant mini B: O3 × 5** (`B_OP`, `B_MULT`). To najsłabszy z trzech wariantów macierzy, a więc jedyny o realnej
-  szansie, że generator go zrealizuje. Oś czasu skrócona do 60/120/90 s (`B_LEGIT_ONLY`, `B_ATTACK_DUR`, `B_RECOVER`; pełna to 120/300/180).
+- **Seria B, „ten sam napastnik”** (`gcp_b`, pilotaż `gcp_b_mini`): napastnik z jednym tokenem wysyła ciężkie
+  zapytanie O3 (`B_OP`) ze **stałym tempem dla wszystkich interfejsów**, `ATTACK_RATE_B` = 6000/s (drugi poziom:
+  `--set B_ATTACK_RATES="6000 3000"`), zamiast mnożnika SAT danego interfejsu (5×/10× SAT dawało różną siłę ataku dla
+  REST, GraphQL i gRPC i przekraczało możliwości generatora). Legalni = 30% SAT danego interfejsu dla `B_LEGIT_OP`
+  (domyślnie O3, jak napastnik; `LEGIT_OP` w `seria_b.js`), wiele tokenów. Konfiguracje C0/C4/C5 (`B_CFGS`).
+  `gcp_b`: oś 120/300/180 s, 3 powtórzenia (`B_REPS`), `results/gcp/seria_b`. `gcp_b_mini`: 60/120/90 s, 1 powtórzenie,
+  osobny katalog `results/gcp_bmini/seria_b` (pilotaż nie liczy się jako gotowy przebieg pełnej serii).
 - Skutki zmiennych (czasy faz, rampa, sufit, siła ataku) zapisuje `_meta.json` każdego przebiegu.
 
 Wznowienie po przerwaniu spot, po błędzie albo po limicie czasu: **to samo polecenie `gcp_run.sh`**. Gotowe przebiegi
@@ -231,9 +236,10 @@ oczekiwane). 80 zł oznacza, że coś działało za długo albo kampania idzie n
    przyjmuje sufit rampy jako SAT dla kombinacji bez nasycenia (linia z komentarzem „SUFIT rampy (--ceil-as-sat)”,
    lista w nagłówku pliku). To dolne ograniczenie przepustowości, nie punkt nasycenia, więc A2 przy `A2_FRAC` takiego SAT
    obciąża serwer słabiej; trzeba to opisać w pracy. `remote_run.sh` flagi nie używa.
-5. **Bramka CPU generatora mierzy 12 000 RPS w REST O1** (`GEN_TEST_RATE`). B mini przy O3 × 5 SAT może wymagać więcej
-   (np. 5 × ~2300 = 11 500 RPS O3). Jeśli generator nie nadąży, będzie to widać w `gen_cpu_busy_p90` i w
-   stosunku zrealizowanych żądań napastnika.
+5. **Generator w serii B.** Napastnik 6000/s z jednym tokenem w C4/C5 dostaje prawie same 429 (tanie po stronie
+   serwera, ale TLS i parsowanie odpowiedzi kosztują generator), w C0 ciężkie O3 przy 6000/s przeciąża serwer i rośnie
+   liczba VU. Jeśli generator nie nadąży, widać to w `gen_cpu_busy_p90`, `dropped_iterations` i w stosunku
+   zrealizowanych żądań napastnika; w pracy raportowane jest faktycznie osiągnięte tempo ataku.
 6. **Zmienność między maszynami.** Po zatrzymaniu i starcie maszyna może trafić na inny host fizyczny (ten sam typ CPU
    dzięki `min_cpu_platform`). A2 jest podzielone po pełnych powtórzeniach (każde z kompletem konfiguracji w kolejności
    losowanej), więc różnica między sesjami trafia do zmienności między powtórzeniami, a nie do różnic między konfiguracjami.

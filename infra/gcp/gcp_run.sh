@@ -38,7 +38,7 @@ cd "$REPO"
 # sprawdzenie definicji bloków lokalnie, zanim cokolwiek zacznie kosztować (bloki A2/B wymagają rates_gcp.env)
 RATES_ARG=loadtests/rates.env; [ -f loadtests/rates_gcp.env ] && RATES_ARG=loadtests/rates_gcp.env
 for b in "${BLOCKS[@]}"; do
-  case "$b" in gcp_a2|gcp_b_mini) [ -f loadtests/rates_gcp.env ] || { echo "$b wymaga loadtests/rates_gcp.env (po gcp_a1: infra/gcp/gcp_fetch.sh)" >&2; exit 2; } ;; esac
+  case "$b" in gcp_a2|gcp_b|gcp_b_mini) [ -f loadtests/rates_gcp.env ] || { echo "$b wymaga loadtests/rates_gcp.env (po gcp_a1: infra/gcp/gcp_fetch.sh)" >&2; exit 2; } ;; esac
 done
 # A2 w jakości docelowej tylko z zamrożonego kodu: HEAD = tag A2_TAG (v1.0-a2) i czyste drzewo (commit w _meta.json
 # wskazuje wtedy dokładnie wersję z tagu); wyłączenie kontroli: A2_TAG_CHECK=0

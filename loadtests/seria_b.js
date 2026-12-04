@@ -1,8 +1,10 @@
 // Seria B: atak wolumetryczny. Legalni klienci (wiele tożsamości) + napastnik (jedna tożsamość).
 // Oś czasu: LEGIT_ONLY tylko legalni, ATTACK_DUR atak, RECOVER obserwacja powrotu.
+// LEGIT_OP: operacja legalnych (domyślnie ta sama co napastnika, OP).
 import { OP, AUTH, legitToken, attackerToken } from "./lib/common.js";
 import { doOp } from "./lib/ops.js";
 
+const LEGIT_OP = __ENV.LEGIT_OP || OP;
 const LEGIT_RATE = parseInt(__ENV.LEGIT_RATE || "50");
 const ATTACK_RATE = parseInt(__ENV.ATTACK_RATE || "500");
 const LEGIT_ONLY = parseInt(__ENV.LEGIT_ONLY || "120");
@@ -28,5 +30,5 @@ export const options = {
                 "grpc_req_duration{who:legit}": ["max>=0"], "grpc_req_duration{who:attacker}": ["max>=0"] },
 };
 
-export function legit() { doOp(OP, legitToken(), { who: "legit" }); }
+export function legit() { doOp(LEGIT_OP, legitToken(), { who: "legit" }); }
 export function attacker() { doOp(OP, attackerToken(), { who: "attacker" }); }
