@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # make_rates.sh [--ceil-as-sat] <env> [plik_wyjściowy] — punkty nasycenia C0 z ramp A1 (analysis/saturation.py) do pliku
 # SAT_<IFACE>_<OP>. Reguła jak lokalnie (loadtests/rates.env): minimum z powtórzeń, zaokrąglone w dół do 10 RPS.
+# Punkt nasycenia przebiegu = sat_rps z saturation.py, czyli zdrowa przepustowość (najwyższy RPS przed początkiem
+# nasycenia; od 4 XII 2026, wcześniej RPS pierwszego złego okna, dziś kolumna first_bad_rps).
 # Kod 4: któryś przebieg nie nasycił się do sufitu rampy (trzeba powtórzyć A1 z wyższym A1_O1_MAX / A1_O3_MAX) albo
 # brakuje przebiegów; wtedy plik NIE jest zapisywany. Przykład (na generatorze): loadtests/make_rates.sh gcp loadtests/rates_gcp.env
 # --ceil-as-sat (tylko RĘCZNIE, po przejrzeniu wyników; remote_run.sh go nie używa): przebieg bez nasycenia liczy się
@@ -63,7 +65,7 @@ if problems:
     print("NIE zapisuję " + outf + ":\n  " + "\n  ".join(problems), file=sys.stderr)
     sys.exit(4)
 head = (f"# Punkty nasycenia C0 (RPS) z kalibracji A1 w środowisku {env} (analysis/saturation.py, make_rates.sh):\n"
-        f"# minimum z powtórzeń, zaokrąglone w dół do 10 RPS; commit {commit}.\n")
+        f"# zdrowa przepustowość (sat_rps), minimum z powtórzeń, zaokrąglone w dół do 10 RPS; commit {commit}.\n")
 if ceil_used:
     head += f"# UWAGA: --ceil-as-sat; sufit rampy zamiast punktu nasycenia w: {', '.join(ceil_used)}\n"
     print("UWAGA (--ceil-as-sat): SAT = sufit rampy w " + ", ".join(ceil_used), file=sys.stderr)

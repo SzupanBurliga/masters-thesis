@@ -3,8 +3,8 @@
 Użycie: python analysis/sat_bottleneck.py <env> <op> [konfiguracja ...]   (np. gcp O1 C0 C2)
 
 Wymaga wyników analysis/saturation.py (<env>/seria_a_saturation_<op>_ramp[_<cfg>]_windows.csv i _summary.csv).
-Dla każdego przebiegu z punktem nasycenia bierze okno nasycenia (pierwsze z NSUS kolejnych złych okien 10 s) i okno
-przed nim (razem 20 s) i liczy w tym czasie:
+Dla każdego przebiegu z punktem nasycenia bierze okno początku nasycenia (pierwsze z NSUS kolejnych złych okien 10 s)
+i okno przed nim (razem 20 s; sat_rps = zdrowa przepustowość, first_bad_rps = RPS pierwszego złego okna) i liczy w tym czasie:
   - CPU aplikacji: średnie cpu_perc z docker stats (*_resources.csv), w % jednego rdzenia, oraz w % limitu APP_CPUS;
   - CPU Postgresa (*_pg_resources.csv), w % jednego rdzenia;
   - CPU generatora: średnia zajętość (100 - id) z vmstat generatora (*_gencpu.txt, co 5 s), w % całej maszyny.
@@ -79,7 +79,7 @@ def main():
             row = dict(iface=iface, config=cfg, rep=rep, ceiling=meta["params"].get("MAXRATE"),
                        gen_p90_run=meta.get("gen_cpu_busy_p90"))
             if i is None:
-                rows.append(row | dict(sat_rps=np.nan, verdict="bez nasycenia"))
+                rows.append(row | dict(sat_rps=np.nan, first_bad_rps=np.nan, verdict="bez nasycenia"))
                 continue
             a = int(g.t0.iloc[i]) - WIN
             b = a + 2 * WIN
@@ -87,7 +87,8 @@ def main():
             pg = docker_cpu(Path(f"{base}_pg_resources.csv"), a, b)
             gen = vmstat_busy(Path(f"{base}_gencpu.txt"), a, b)
             app_lim = app / cpus
-            rows.append(row | dict(sat_rps=round(g.rps.iloc[i]), app_cpu_pct=round(app, 1), app_pct_of_limit=round(app_lim, 1),
+            sat = g.rps.iloc[:i].max() if i > 0 else g.rps.iloc[i]  # zdrowa przepustowość, jak saturation.saturation_point
+            rows.append(row | dict(sat_rps=round(sat), first_bad_rps=round(g.rps.iloc[i]), app_cpu_pct=round(app, 1), app_pct_of_limit=round(app_lim, 1),
                                    pg_cpu_pct=round(pg, 1), gen_cpu_pct=round(gen, 1), verdict=verdict(app_lim, gen)))
     out = pd.DataFrame(rows)
     pd.set_option("display.width", 200)

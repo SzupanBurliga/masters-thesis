@@ -2,14 +2,15 @@
 z zaznaczonym punktem nasycenia każdego przebiegu.
 
 Użycie: ~/venv-thesis/bin/python analysis/plot_a1.py [env=local_db3cpu]
-Wejście: results/<env>/seria_a_saturation_{O1,O3}_ramp_{windows,summary}.csv (z analysis/saturation.py)
+Wejście: results/<env>/seria_a_saturation_{O1,O3}_ramp_windows.csv (z analysis/saturation.py, kolumna bad)
 Wyjście: analysis/plots/a1_offered_vs_achieved.png
 
 Zadany RPS nie jest zapisany w plikach okien; wynika z definicji rampy k6 (ramping-arrival-rate, liniowo
 od startRate=10 do MAXRATE w czasie RAMP; loadtests/seria_a.js i loadtests/run_a1_calibration.sh):
   O1: 10 -> 8000 RPS w 720 s, O3: 10 -> 4000 RPS w 360 s. Okno w (10 s) dostaje wartość ze środka, w + 5 s.
-Osiągnięty RPS = liczba żądań zakończonych w oknie / 10 s (kolumna rps). Punkt nasycenia = okno, którego
-rps równa się first_bad_rps z pliku summary (początek 3 kolejnych "złych" okien, kryterium z saturation.py).
+Osiągnięty RPS = liczba żądań zakończonych w oknie / 10 s (kolumna rps). Punkt nasycenia (kropka) = zdrowa
+przepustowość: okno o najwyższym rps przed początkiem nasycenia (3 kolejne "złe" okna, saturation.saturation_point;
+rps tego okna = sat_rps z pliku summary). Pusty znacznik = pierwsze złe okno (first_bad_rps, dawna miara).
 """
 import sys
 from pathlib import Path
@@ -20,6 +21,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from saturation import first_sustained  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "analysis" / "plots"
@@ -42,7 +46,6 @@ def main(env="local_db3cpu"):
     for ax, op in zip(axes, ["O1", "O3"]):
         ax.set_facecolor(SURFACE)
         w = pd.read_csv(ROOT / "results" / env / f"seria_a_saturation_{op}_ramp_windows.csv")
-        s = pd.read_csv(ROOT / "results" / env / f"seria_a_saturation_{op}_ramp_summary.csv")
         top = RAMPS[op][1]
         ax.plot([0, top], [0, top], color=INK2, linewidth=1, linestyle=(0, (4, 3)), zorder=2, label="osiągnięty = zadany")
         # pomijamy ostatnie okno każdego przebiegu: k6 kończy rampę w jego trakcie, więc okno jest niepełne
@@ -53,10 +56,13 @@ def main(env="local_db3cpu"):
                 g = w[(w.iface == iface) & (w.rep == rep)].sort_values("w")
                 ax.plot(offered(op, g.w), g.rps, color=COLORS[iface], linewidth=1.4, alpha=0.9, zorder=3,
                         label=label if rep == 1 else None)
-                row = s[(s.iface == iface) & (s.rep == rep)]
-                if len(row) and pd.notna(row.first_bad_rps.iloc[0]):
-                    hit = g.iloc[(g.rps - row.first_bad_rps.iloc[0]).abs().argmin()]
+                i = first_sustained(g.bad.astype(bool).reset_index(drop=True))
+                if i is not None:
+                    good = g.iloc[:i]
+                    hit = good.loc[good.rps.idxmax()] if len(good) else g.iloc[i]
                     ax.scatter(offered(op, hit.w), hit.rps, s=42, color=COLORS[iface], edgecolor=SURFACE, linewidth=1.5, zorder=5)
+                    fb = g.iloc[i]
+                    ax.scatter(offered(op, fb.w), fb.rps, s=30, facecolor="none", edgecolor=COLORS[iface], linewidth=1.2, zorder=5)
         ax.set_title(f"{op} ({'użytkownik' if op == 'O1' else 'użytkownik → zamówienia → pozycje → produkt'})",
                      loc="left", fontsize=11, color=INK)
         ax.set_xlabel("zadany RPS (rampa k6)", color=INK)
@@ -69,7 +75,7 @@ def main(env="local_db3cpu"):
         for sp in ("left", "bottom"):
             ax.spines[sp].set_color(GRID)
         ax.tick_params(colors=INK2, length=0)
-    axes[0].legend(frameon=False, fontsize=9, loc="upper left", title="kropka = punkt nasycenia\n(każde z 3 powtórzeń)",
+    axes[0].legend(frameon=False, fontsize=9, loc="upper left", title="kropka = punkt nasycenia (zdrowa przepustowość)\nkółko = pierwsze złe okno; każde z 3 powtórzeń",
                    title_fontsize=8, alignment="left")
     fig.suptitle("Kalibracja A1 (C0): przepustowość osiągnięta vs zadana", x=0.01, ha="left", fontsize=12, color=INK)
     fig.text(0.01, 0.925, f"env {env}: aplikacja 2 CPU, Postgres 3 CPU, k6 na tym samym hoście; 3 powtórzenia",

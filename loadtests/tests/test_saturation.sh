@@ -48,4 +48,17 @@ cpr() { "$PY" -c "import sys; sys.path.insert(0, '$ROOT/analysis'); import load
 p = load.load_points('$TMP/a2_points.csv.gz'); m = {'series': 'seria_a', 'tag': 'O1', 'params': {'WARMUP': '10s', 'DURATION': '10s'}}
 r = load.cpu_per_request(p, m, '$TMP/a2_resources.csv'); print(f\"{r['measure_cpu']:g} {r['measure_rps_ok']:g} {r['cpu_ms_per_req']:g}\")"; }
 check "cpu_per_request: CPU 50% w oknie pomiaru, 5 poprawnych RPS -> 100 ms rdzenia na żądanie" "50 5 100" "$(cpr)"
+
+# saturation_point: sat_rps = zdrowa przepustowość (max RPS przed 3 kolejnymi złymi oknami), first_bad_rps = dawna miara
+sp() { "$PY" -c "import sys; sys.path.insert(0, '$ROOT/analysis'); import numpy as np, pandas as pd; from saturation import saturation_point
+rps = [100, 200, 300, 400, 500, 600, 700, 450, 500, 650, 700]
+p50 = $1
+g = pd.DataFrame({'rps': rps, 'ok_frac': 1.0, 'p50': p50})
+r = saturation_point(g); f = lambda v: 'nan' if np.isnan(v) else f'{v:g}'
+print(r['i'], f(r['sat_rps']), f(r['first_bad_rps']), f(r['max_healthy_rps']))"; }
+check "saturation_point: spadek RPS w pierwszym złym oknie (TLS): sat = 700 (zdrowe), first_bad = 450" "7 700 450 700" \
+  "$(sp "[1, 1, 1, 1, 1, 1, 1, 60, 200, 200, 200]")"
+check "saturation_point: pojedyncze złe okno (5) to nie początek nasycenia; początek = 8, sat = 700" "8 700 500 700" \
+  "$(sp "[1, 1, 1, 1, 1, 60, 1, 1, 200, 200, 200]")"
+check "saturation_point: brak nasycenia: sat NaN, max_healthy = szczyt" "None nan nan 700" "$(sp "[1] * 11")"
 exit $fail
