@@ -164,19 +164,29 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
 
     # ---------------- GCP (dwie maszyny: generator + serwer; SERVER=<IP wewnętrzny serwera>) ----------------
     gcp_smoke) # działanie środowiska: 3 interfejsy w C5 (TLS, JWT, walidacja, limity), krótko, 200 RPS;
-      # obciążenie generatora: REST O1 w C0 i C2 (TLS po stronie k6) przy GEN_TEST_RATE (domyślnie sufit rampy A1 O1)
-      # oraz gRPC O3 w C2 przy GEN_TEST_RATE_O3 (domyślnie sufit rampy A1 O3; w A1 z 2 CPU gRPC O3 C2 miał najwyższe
-      # CPU generatora na żądanie wśród O3). Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT%, inaczej stop.
-      local e=${GCP_ENV}_smoke i c gr=${GEN_TEST_RATE:-${A1_O1_MAX:-12000}} gr3=${GEN_TEST_RATE_O3:-${A1_O3_MAX:-6000}}
+      # obciążenie generatora przy REALNYM tempie pomiarów (nie przy suficie rampy, przy którym przeciążony serwer
+      # i rosnąca liczba VU zawyżały CPU generatora: REST O1 C2 przy 12 000 RPS dał p90 72%, 3 XII):
+      #  - REST O1 C2 przy GEN_FRAC (domyślnie A2_FRAC = 0.5) x SAT_REST_O1: najwyższe tempo A2 z TLS po stronie k6;
+      #  - gRPC O3 C2 przy GEN_FRAC x SAT_GRPC_O3;
+      #  - seria B w C5 (REST): legalni 30% SAT_REST_<B_LEGIT_OP> + napastnik ATTACK_RATE_B (6000/s, jeden token,
+      #    w C4/C5 prawie same 429 przez TLS) przez 50 s — najcięższy dla generatora przypadek serii B.
+      # Bez punktów nasycenia w $RATES (przed A1): sufity ramp A1 (A1_O1_MAX, A1_O3_MAX). GEN_TEST_RATE / GEN_TEST_RATE_O3
+      # wymuszają tempo. Po bloku bramka: 90. percentyl CPU generatora < GEN_CPU_LIMIT% we wszystkich przebiegach, inaczej stop.
+      local e=${GCP_ENV}_smoke i c gf=${GEN_FRAC:-${A2_FRAC:-0.5}} gr gr3 lr atk=${ATTACK_RATE_B:-6000} lop=${B_LEGIT_OP:-O3}
+      if [[ "${SAT_REST_O1:-}" =~ ^[0-9]+$ ]] && [[ "${SAT_GRPC_O3:-}" =~ ^[0-9]+$ ]]; then
+        gr=$(frac_of "$SAT_REST_O1" "$gf"); gr3=$(frac_of "$SAT_GRPC_O3" "$gf")
+      else gr=${A1_O1_MAX:-12000}; gr3=${A1_O3_MAX:-6000}; fi
+      gr=${GEN_TEST_RATE:-$gr}; gr3=${GEN_TEST_RATE_O3:-$gr3}
+      lr=$(pct "$(sat rest "$lop")" 30); [[ "$lr" =~ ^[1-9][0-9]*$ ]] || lr=200
       for i in rest graphql grpc; do
         add "results/$e/seria_a/${i}_O1_C5_1" $((45 + OVERHEAD_S)) "$(exp_cmd "$e" seria_a "$i" O1 C5 1 200 WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const)"
       done
-      for c in C0 C2; do
-        add "results/$e/seria_a/rest_O1gen_${c}_1" $((75 + OVERHEAD_S)) \
-          "$(exp_cmd "$e" seria_a rest O1 "$c" 1 "$gr" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O1gen)"
-      done
+      add "results/$e/seria_a/rest_O1gen_C2_1" $((75 + OVERHEAD_S)) \
+        "$(exp_cmd "$e" seria_a rest O1 C2 1 "$gr" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O1gen)"
       add "results/$e/seria_a/grpc_O3gen_C2_1" $((75 + OVERHEAD_S)) \
-        "$(exp_cmd "$e" seria_a grpc O3 C2 1 "$gr3" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O3gen)" ;;
+        "$(exp_cmd "$e" seria_a grpc O3 C2 1 "$gr3" WARMUP=10s DURATION=60s COOLDOWN=5s MODE=const TAG=O3gen)"
+      add "results/$e/seria_b/rest_O3gen_atk${atk}_C5_1" $((70 + OVERHEAD_S)) \
+        "$(exp_cmd "$e" seria_b rest O3 C5 1 "$lr" TAG="O3gen_atk${atk}" LEGIT_OP="$lop" LEGIT_RATE="$lr" ATTACK_RATE="$atk" LEGIT_ONLY=10 ATTACK_DUR=50 RECOVER=10)" ;;
 
     gcp_a1) # A1 na GCP: nachylenie jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX (12000) w A1_O1_RAMP (18m; lokalnie
       # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (6000) w A1_O3_RAMP (9m;

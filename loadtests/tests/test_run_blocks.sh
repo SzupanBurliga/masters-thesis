@@ -138,11 +138,20 @@ check "gcp_a1: O3 do 6000 RPS w 9m" 12 "$(grep -c ' O3 .*MAXRATE=6000 RAMP=9m' "
 check "gcp_a1: O1 do 12000 RPS w 18m" 12 "$(grep -c ' O1 .*MAXRATE=12000 RAMP=18m' "$TMP/calls.txt")"
 argv gcp_a1 A1_O3_MAX=5000 A1_O3_RAMP=8m
 check "gcp_a1: --set A1_O3_MAX/A1_O3_RAMP działa" 12 "$(grep -c ' O3 .*MAXRATE=5000 RAMP=8m' "$TMP/calls.txt")"
+# bramka CPU generatora przy realnym tempie: 50% SAT (rates.env: REST O1 7000, gRPC O3 1530, REST O3 2230) z TLS
 argv gcp_smoke
-check "gcp_smoke: gRPC O3 C2 przy suficie O3 (6000)" 1 "$(grep -c '^grpc O3 C2 rate=6000 ' "$TMP/calls.txt")"
-check "gcp_smoke: REST O1 C0/C2 przy 12000" 2 "$(grep -c '^rest O1 C[02] rate=12000 ' "$TMP/calls.txt")"
-argv gcp_smoke A1_O3_MAX=7000
-check "gcp_smoke: O3 idzie za A1_O3_MAX" 1 "$(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt")"
+check "gcp_smoke: REST O1 C2 przy 50% SAT (3500)" 1 "$(grep -c '^rest O1 C2 rate=3500 ' "$TMP/calls.txt")"
+check "gcp_smoke: gRPC O3 C2 przy 50% SAT (765)" 1 "$(grep -c '^grpc O3 C2 rate=765 ' "$TMP/calls.txt")"
+check "gcp_smoke: bez REST O1 C0 przy suficie" 0 "$(grep -c '^rest O1 C0 ' "$TMP/calls.txt")"
+check "gcp_smoke: B w C5, napastnik 6000/s, legalni 30% SAT_REST_O3 (669)" 1 "$(grep -c '^rest O3 C5 rate=669 .*ATK=6000 LR=669 LOP=O3' "$TMP/calls.txt")"
+argv gcp_smoke A2_FRAC=0.7
+check "gcp_smoke: tempo idzie za A2_FRAC (70% z 7000 = 4900)" 1 "$(grep -c '^rest O1 C2 rate=4900 ' "$TMP/calls.txt")"
+argv gcp_smoke GEN_TEST_RATE_O3=7000 ATTACK_RATE_B=3000
+check "gcp_smoke: GEN_TEST_RATE_O3 i ATTACK_RATE_B" "1 1" "$(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt") $(grep -c 'ATK=3000 ' "$TMP/calls.txt")"
+grep -v '^SAT_' "$TMP/loadtests/rates.env" > "$TMP/loadtests/rates_nosat.env"
+argv gcp_smoke RATES=loadtests/rates_nosat.env A1_O3_MAX=7000
+check "gcp_smoke bez SAT (przed A1): sufity ramp (12000, A1_O3_MAX)" "1 1" "$(grep -c '^rest O1 C2 rate=12000 ' "$TMP/calls.txt") $(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt")"
+
 # --- A2: frakcja SAT (A2_FRAC, domyślnie 0.5) w tempie i w _meta.json; gotowe z inną frakcją = stop (kod 3)
 argv gcp_a2 A2_CFGS=C0 A2_REPS=1
 check "gcp_a2: 6 przebiegów, 50% SAT (REST O1 3500, GraphQL O3 535)" "6 1 1" \
@@ -170,6 +179,8 @@ check "gcp_b: drugi poziom 3000/s i legalni O1 (REST 30% z 7000 = 2100)" "54 27 
 argv gcp_b_mini
 check "gcp_b_mini: 9 przebiegów, 1 powt., oś 60/120/90 s, osobny katalog t_bmini" "9 9 9" \
   "$(calls) $(grep -c 'LO=60 AD=120 RC=90' "$TMP/calls.txt") $(grep -c -- '-> results/t_bmini/seria_b/.*_1$' "$TMP/calls.txt")"
+argv gcp_b RATES=loadtests/rates_nosat.env; rc=$?
+check "gcp_b bez SAT: zła definicja (kod 2)" 2 $rc
 
 # --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
 D=(A1_IFACES=rest A1_OPS=O1 A1_O1_MAX=18000 A1_O1_RAMP=27m)

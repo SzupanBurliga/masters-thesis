@@ -75,7 +75,7 @@ i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie 
 | sesja | zawartość | przebiegi | czas |
 |---|---|---|---|
 | 1 | przygotowanie (start, sync, budowa obrazów, venv) | – | ~20 min |
-| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C0/C2 przy 12 000 RPS + gRPC O3 C2 przy 6000 RPS (60 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 6 | ~14 min |
+| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C2 i gRPC O3 C2 przy 50% SAT (60 s) + B w C5 (napastnik 6000/s, 70 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 6 | ~14 min |
 | 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 6000 RPS / 9 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~6,0 h |
 | | **sesja 1 razem** | 30 | **~6,6 h** |
 | | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `rates_gcp.env` do repo, commit, tag `v1.0-a2` | | |
@@ -112,13 +112,17 @@ Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.s
 - **A1 O3 do 6000 RPS w 9 min** (było 4000 / 6 min; tempo bez zmian, ~667 RPS/min). A1 z 2 CPU aplikacji (2 XII 2026)
   nie nasyciła REST i gRPC O3 do sufitu 4000, a REST O3 zużywał przy 3940 RPS ok. 1 rdzeń aplikacji (97% w `docker stats`),
   więc przy `APP_CPUS=1` nasyciłby się w okolicy sufitu. Koszt: +12 × 3 min ≈ +0,6 h. Zmiana: `--set A1_O3_MAX=… --set A1_O3_RAMP=…m`.
-  `gcp_smoke` sprawdza generator także przy tym suficie (gRPC O3 C2, `GEN_TEST_RATE_O3`, domyślnie `A1_O3_MAX`).
 - **Dogrywka części A1** (`A1_IFACES`, `A1_OPS`): np. REST O1 z sufitem 18 000 w 27 min (A1 z 1 CPU, 3 XII 2026: REST O1
   bez nasycenia do 12 000). Gotowe rampy z innym sufitem (`params.MAXRATE` w `_meta.json`) `run_blocks.sh` przenosi przed
   blokiem do `seria_a/ceiling<N>k/` (np. `ceiling12k/`): nie są pomijane jako gotowe, a `saturation.py` ich nie czyta
   (tylko katalog serii). Działa też na generatorze (trwały dysk). Bez `gcp_smoke`, bo jego REST O1 C2 przy 12 000
   przekracza bramkę CPU generatora (p90 72%, 3 XII):
   `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 --set A1_O1_MAX=18000 --set A1_O1_RAMP=27m gcp_a1` (~2,2 h).
+- **Bramka CPU generatora w `gcp_smoke` przy realnym tempie pomiarów**, nie przy suficie rampy (3 XII REST O1 C2 przy
+  12 000 RPS dał p90 72%, ale przy przeciążonym serwerze, gdy k6 dokłada VU): REST O1 C2 i gRPC O3 C2 przy
+  `GEN_FRAC` (domyślnie `A2_FRAC`) × SAT oraz przebieg serii B w C5 (legalni 30% SAT REST O3 + napastnik
+  `ATTACK_RATE_B` przez 50 s, prawie same 429 przez TLS). Bez SAT w pliku tempa (przed A1) sufity ramp.
+  Wymuszenie tempa: `GEN_TEST_RATE`, `GEN_TEST_RATE_O3`.
 - **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
 - **A2 przy 50% SAT, nie 70% jak w pilotażu** (`A2_FRAC`, domyślnie 0.5; zapis w `_meta.json` jako `params.LOAD_FRAC`).
   A2 mierzy narzut zabezpieczeń, a nie zachowanie przy przeciążeniu. W prostym modelu kolejki (M/M/1) czas odpowiedzi
