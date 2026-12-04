@@ -65,39 +65,57 @@ Zmiany w `loadtests/` (działają też lokalnie, bez zmian zachowania przy pusty
 
 ## 3. Plan testów (od piątku)
 
-Pięć sesji, każda < 11 h (`--max-hours 11`; twardy limit maszyn to 12 h `max-run-duration`). Powody podziału:
-A2 i mini B potrzebują punktów nasycenia z A1 **na GCP** (inne CPU niż laptop); A2 w jakości docelowej (180 przebiegów
-× 6 min) to ~22,5 h, więc dzieli się po pełnych powtórzeniach (`A2_ONLY_REPS`): każda sesja zawiera komplet konfiguracji,
+Każda sesja < 11 h (`--max-hours 11`; twardy limit maszyn to 12 h `max-run-duration`). Powody podziału:
+A2 i B potrzebują punktów nasycenia z A1 **na GCP** (inne CPU niż laptop); A2 w jakości docelowej (180 przebiegów
+× 6,75 min) to ~23 h, więc dzieli się po pełnych powtórzeniach (`A2_ONLY_REPS`): każda sesja zawiera komplet konfiguracji,
 interfejsów i operacji w kolejności losowanej w obrębie powtórzenia. Mini B to osobna sesja.
 Czasy: `run_blocks.sh --dry-run` z narzutem 45 s na przebieg (lokalnie mierzone 13–15 s, na dwóch maszynach dochodzi ssh
 i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie + rezerwa na ponowienia zakłóconych.
 
-| sesja | zawartość | przebiegi | czas |
-|---|---|---|---|
-| 1 | przygotowanie (start, sync, budowa obrazów, venv) | – | ~20 min |
-| 1 | `gcp_smoke`: 3 interfejsy w C5 (200 RPS, 30 s) + REST O1 C2 i gRPC O3 C2 przy 50% SAT (60 s) + B w C5 (napastnik 6000/s, 70 s); **bramka: p90 CPU generatora < 60%, inaczej stop** | 6 | ~14 min |
-| 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 6000 RPS / 9 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~6,0 h |
-| | **sesja 1 razem** | 30 | **~6,6 h** |
-| | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `rates_gcp.env` do repo, commit, tag `v1.0-a2` | | |
-| 2 | `gcp_a2` powt. 1–2: 50% SAT (`A2_FRAC`), C0–C5 × 3 interfejsy × O1/O3, fazy 30 + 300 + 30 s | 72 | **~9,3 h** |
-| 3 | `gcp_a2` powt. 3–4 | 72 | **~9,3 h** |
-| 4 | `gcp_a2` powt. 5 | 36 | **~4,7 h** |
-| 5 | `gcp_b_mini`: O3 × 5 SAT, legalni 30% SAT, C0/C4/C5 × 3 interfejsy × 2 powt., oś 60/120/90 s | 18 | **~1,9 h** |
-| | **razem** | 227 | **~31 h** |
+Stan 4 XII 2026: sesja 1 (smoke + A1 C0/C2, 1 CPU) i dogrywka REST O1 wykonane; `loadtests/rates_gcp.env` w repo.
+Dalsze sesje (czasy z `run_blocks.sh --dry-run` + pauza 45 s na przebieg + przygotowanie ~20 min w pierwszej sesji
+po wymianie maszyn, ~10 min w kolejnych; koszt obu maszyn w europe-west1: spot 1,46 zł/h, na żądanie 6,47 zł/h, p. 5):
+
+| sesja | zawartość | przebiegi | czas | spot | na żądanie |
+|---|---|---|---|---|---|
+| 0 | wymiana maszyn na spot (`terraform.tfvars`: bez `provisioning_model`), `gcp_up.sh` | – | ~5 min | – | – |
+| 1 | `gcp_smoke` (bramka CPU generatora przy 50% SAT + B przez gRPC) + `gcp_a1` tylko C5 (12 ramp) | 18 | ~3,9 h | 5,70 zł | 25,20 zł |
+| | **przerwa:** przegląd smoke i ramp C5, tag `v1.0-a2` | | | | |
+| 2 | `gcp_a2` powt. 1 (50% SAT, C0–C5 × 3 interfejsy × O1/O3) | 36 | ~4,7 h | 6,90 zł | 30,40 zł |
+| 3 | `gcp_a2` powt. 2 | 36 | ~4,7 h | 6,90 zł | 30,40 zł |
+| 4 | `gcp_b_mini`: napastnik O3 6000/s, legalni 30% SAT, C0/C4/C5 × 3 interfejsy, oś 60/120/90 s | 9 | ~1,1 h | 1,60 zł | 7,10 zł |
+| | **razem do mini-B** | 99 | ~14,4 h | **≈ 21 zł** | **≈ 93 zł** |
+| 5–7 | `gcp_a2` powt. 3, 4, 5 (po ~4,7 h) | 108 | ~14,1 h | 20,60 zł | 91,20 zł |
+| 8 | `gcp_b` (oś 120/300/180 s, 3 powt., 6000/s); drugi poziom 3000/s to druga taka sesja | 27 | ~5,3 h | 7,70 zł | 34,30 zł |
+
+A2 jest podzielone po jednym powtórzeniu (~4,7 h zamiast ~9,2 h): na spocie wywłaszczenie zatrzymuje obie maszyny
+i czeka na ręczne wznowienie, więc krótsza sesja to krótsze okno, w którym przestój może trwać długo (np. w nocy).
+Każda sesja ma komplet konfiguracji, interfejsów i operacji w kolejności losowanej w obrębie powtórzenia.
+Sesje 3 i 4 można połączyć (`--set A2_ONLY_REPS=2 gcp_a2 gcp_b_mini`, ~5,7 h).
 
 ```bash
-infra/gcp/gcp_run.sh gcp_smoke gcp_a1                          # sesja 1 (~6,6 h); laptop może spać
-infra/gcp/gcp_fetch.sh                                          # wyniki + results/gcp/rates_gcp.env do przejrzenia
-cp results/gcp/rates_gcp.env loadtests/rates_gcp.env
-git add loadtests/rates_gcp.env && git commit -m "rates_gcp.env: punkty nasycenia A1 na GCP"
-git tag -a v1.0-a2 -m "kod zamrożony dla A2 na GCP"           # gcp_run.sh odmówi gcp_a2 bez tego tagu na HEAD
-infra/gcp/gcp_run.sh --set A2_ONLY_REPS="1 2" gcp_a2            # sesja 2 (~9,3 h)
-infra/gcp/gcp_run.sh --set A2_ONLY_REPS="3 4" gcp_a2            # sesja 3 (~9,3 h)
-infra/gcp/gcp_run.sh --set A2_ONLY_REPS="5" gcp_a2              # sesja 4 (~4,7 h)
-infra/gcp/gcp_run.sh gcp_b_mini                                 # sesja 5 (~1,9 h)
+# 0. wymiana maszyn na spot (dyski generatora i serwera powstaną od nowa; wyniki są w kubełku i na laptopie)
+terraform -chdir=infra/gcp plan -var "my_ip_cidr=$(curl -s https://ifconfig.me)/32"   # oczekiwane: 2 maszyny + 2 powiązania IAM (replace)
+infra/gcp/gcp_up.sh
+# 1. smoke + rampy C5 (bez tagu; gcp_a1 bierze sufity z run_blocks.sh: REST O1 18 000/27 min, O1 12 000/18 min, O3 6000/9 min)
+infra/gcp/gcp_run.sh --set A1_CFGS=C5 gcp_smoke gcp_a1
+infra/gcp/gcp_status.sh                                          # postęp; po końcu: 2 x TERMINATED
+#    pobranie wyników (ręcznie albo gcp_fetch.sh) i przegląd:
+~/venv-thesis/bin/python analysis/saturation.py gcp seria_a O1_ramp C5
+~/venv-thesis/bin/python analysis/saturation.py gcp seria_a O3_ramp C5
+~/venv-thesis/bin/python analysis/sat_bottleneck.py gcp O1 C5    # kto wyznaczył nasycenie C5 (serwer czy generator)
+git tag -a v1.0-a2 -m "kod zamrożony dla A2 na GCP"            # gcp_run.sh odmówi gcp_a2 bez tego tagu na HEAD
+# 2-3. A2, po jednym powtórzeniu na sesję
+infra/gcp/gcp_run.sh --set A2_ONLY_REPS=1 gcp_a2
+infra/gcp/gcp_run.sh --set A2_ONLY_REPS=2 gcp_a2
+# 4. pilotaż serii B
+infra/gcp/gcp_run.sh gcp_b_mini
 ```
 
-Sesje 4 i 5 można połączyć (`--set A2_ONLY_REPS="5" gcp_a2 gcp_b_mini`, ~6,5 h): oszczędza jedno przygotowanie (~10 min).
+**Po wywłaszczeniu spot** (`gcp_status.sh`: maszyny TERMINATED przed końcem, w `status.txt` brak „KONIEC”): **ta sama
+komenda** co w przerwanej sesji. Gotowe przebiegi są pomijane, przerwany robiony od nowa (sprawdzone w
+`loadtests/tests/test_run_blocks.sh` dla ramp C5, A2 z `A2_ONLY_REPS` i mini-B). Strata: bieżący przebieg (≤ 28 min przy
+rampie REST O1, ≤ 7 min w A2) i ~10 min przygotowania. Przy `ZONE_RESOURCE_POOL_EXHAUSTED` (kod 5): p. 6, ryzyko 1.
 
 **Skąd maszyny biorą kod:** wyłącznie z laptopa. `gcp_run.sh` pakuje pliki śledzone przez git + nowe nieignorowane
 (bez `results/`) i wysyła je przez `gcloud compute ssh`; tokeny JWT i klucz TLS osobno (`gcloud compute scp`). Nic nie jest
@@ -206,7 +224,8 @@ GCS Standard 0,000027397 $/GiB-h (~0,02 $/GiB-mies.); transfer do internetu (pob
 po pierwszym bezpłatnym 1 GiB/mies. (tabela domyślnego regionu na stronie cennika).
 Ceny spot GCP mogą się zmieniać (najwyżej raz na 30 dni): przed piątkiem warto zerknąć jeszcze raz.
 
-Szacunek dla planu z p. 3 (31,2 h pracy obu maszyn; dyski 12 dni od `apply` do `teardown`; ~9 GB wyników):
+Szacunek pierwotnego planu z 1 XII (31,2 h pracy obu maszyn; dyski 12 dni od `apply` do `teardown`; ~9 GB wyników;
+A2 przy 70% SAT, 2 CPU aplikacji). Aktualne sesje i ich koszt: tabela w p. 3.
 
 | sesja | godziny | europe-west1 spot | europe-west1 na żądanie | europe-west4 spot |
 |---|---|---|---|---|
@@ -218,7 +237,7 @@ Szacunek dla planu z p. 3 (31,2 h pracy obu maszyn; dyski 12 dni od `apply` do `
 | dyski 12 dni + GCS + pobranie ~9 GB | – | 13,87 zł | 13,87 zł | 14,83 zł |
 | **razem** | **31,2** | **≈ 60 zł** | **≈ 216 zł** | **≈ 86 zł** |
 
-Przerwanie spot kosztuje dodatkowo bieżący przebieg (≤ 18 min) i ok. 10 min ponownego przygotowania. Budżet z alarmami
+Przerwanie spot kosztuje dodatkowo bieżący przebieg (≤ 28 min przy rampie REST O1, ≤ 7 min w A2) i ok. 10 min ponownego przygotowania. Budżet z alarmami
 20/50/80 zł obejmuje cały projekt: przy spot w europe-west1 alarm 20 zł zadziała w sesji 2, a 50 zł w sesji 4 lub 5 (to
 oczekiwane). 80 zł oznacza, że coś działało za długo albo kampania idzie na żądanie (wtedy podnieś `budget_alerts`).
 **Budżet tylko ostrzega, nie zatrzymuje maszyn.**
