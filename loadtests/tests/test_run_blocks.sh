@@ -152,7 +152,11 @@ argv gcp_smoke
 check "gcp_smoke: REST O1 C2 przy 50% SAT (3500)" 1 "$(grep -c '^rest O1 C2 rate=3500 ' "$TMP/calls.txt")"
 check "gcp_smoke: gRPC O3 C2 przy 50% SAT (765)" 1 "$(grep -c '^grpc O3 C2 rate=765 ' "$TMP/calls.txt")"
 check "gcp_smoke: bez REST O1 C0 przy suficie" 0 "$(grep -c '^rest O1 C0 ' "$TMP/calls.txt")"
-check "gcp_smoke: B w C5, napastnik 6000/s, legalni 30% SAT_REST_O3 (669)" 1 "$(grep -c '^rest O3 C5 rate=669 .*ATK=6000 LR=669 LOP=O3' "$TMP/calls.txt")"
+check "gcp_smoke: B w C5 przez gRPC, napastnik 6000/s, legalni 30% SAT_GRPC_O3 (459)" 1 "$(grep -c '^grpc O3 C5 rate=459 .*ATK=6000 LR=459 LOP=O3' "$TMP/calls.txt")"
+argv gcp_smoke GEN_B_IFACE=rest
+check "gcp_smoke GEN_B_IFACE=rest: legalni 30% SAT_REST_O3 (669)" 1 "$(grep -c '^rest O3 C5 rate=669 .*ATK=6000 LR=669 LOP=O3' "$TMP/calls.txt")"
+argv gcp_smoke GEN_B_IFACE=soap; rc=$?
+check "gcp_smoke GEN_B_IFACE=soap: zła definicja (kod 2)" 2 $rc
 argv gcp_smoke A2_FRAC=0.7
 check "gcp_smoke: tempo idzie za A2_FRAC (70% z 7000 = 4900)" 1 "$(grep -c '^rest O1 C2 rate=4900 ' "$TMP/calls.txt")"
 argv gcp_smoke GEN_TEST_RATE_O3=7000 ATTACK_RATE_B=3000

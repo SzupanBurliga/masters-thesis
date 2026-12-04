@@ -122,8 +122,10 @@ Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.s
   `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 gcp_a1` (~2,2 h; sufit 18 000 / 27 min jest już domyślny).
 - **Bramka CPU generatora w `gcp_smoke` przy realnym tempie pomiarów**, nie przy suficie rampy (3 XII REST O1 C2 przy
   12 000 RPS dał p90 72%, ale przy przeciążonym serwerze, gdy k6 dokłada VU): REST O1 C2 i gRPC O3 C2 przy
-  `GEN_FRAC` (domyślnie `A2_FRAC`) × SAT oraz przebieg serii B w C5 (legalni 30% SAT REST O3 + napastnik
-  `ATTACK_RATE_B` przez 50 s, prawie same 429 przez TLS). Bez SAT w pliku tempa (przed A1) sufity ramp.
+  `GEN_FRAC` (domyślnie `A2_FRAC`) × SAT oraz przebieg serii B w C5 przez gRPC (`GEN_B_IFACE`; legalni 30% SAT gRPC O3 + napastnik
+  `ATTACK_RATE_B` przez 50 s, prawie same 429 przez TLS). Koszt generatora to głównie TLS × zrealizowane RPS
+  (A1 C2, faza zdrowa: REST ~4%, GraphQL ~4%, gRPC 5–6,5% maszyny na 1000 RPS; bez TLS nawet przeciążenie ≤ 13%),
+  więc gRPC w C4/C5 to najcięższy dla generatora przypadek serii B. Bez SAT w pliku tempa (przed A1) sufity ramp.
   Wymuszenie tempa: `GEN_TEST_RATE`, `GEN_TEST_RATE_O3`.
 - **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
 - **A2 przy 50% SAT, nie 70% jak w pilotażu** (`A2_FRAC`, domyślnie 0.5; zapis w `_meta.json` jako `params.LOAD_FRAC`).
