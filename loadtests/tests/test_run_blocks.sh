@@ -124,8 +124,8 @@ check "gcp_a1: przebieg O1 szacowany na 18 min + narzut (1125 s)" tak "$(grep -q
 cat > "$TMP/argv_run.sh" <<'EOF2'
 #!/usr/bin/env bash
 out="results/$1/$2/${3}_${TAG:-$4}_${5}_${6}"; mkdir -p "$(dirname "$out")"
-echo "$3 $4 $5 rate=$7 MAXRATE=${MAXRATE:-} RAMP=${RAMP:-}" >> calls.txt
-echo "{\"k6_exit\":0,\"gen_cpu_busy_p90\":10,\"app_cpus\":${APP_CPUS:-2},\"app_nano_cpus\":$(( ${APP_CPUS:-2} * 1000000000 )),\"app_gomaxprocs\":${APP_CPUS:-2},\"params\":{\"MAXRATE\":\"${MAXRATE:-}\",\"RAMP\":\"${RAMP:-}\"}}" > "${out}_meta.json"
+echo "$3 $4 $5 rate=$7 MAXRATE=${MAXRATE:-} RAMP=${RAMP:-} FRAC=${LOAD_FRAC:-} ATK=${ATTACK_RATE:-} LR=${LEGIT_RATE:-} LOP=${LEGIT_OP:-} LO=${LEGIT_ONLY:-} AD=${ATTACK_DUR:-} RC=${RECOVER:-} -> $out" >> calls.txt
+echo "{\"k6_exit\":0,\"gen_cpu_busy_p90\":10,\"app_cpus\":${APP_CPUS:-2},\"app_nano_cpus\":$(( ${APP_CPUS:-2} * 1000000000 )),\"app_gomaxprocs\":${APP_CPUS:-2},\"params\":{\"MAXRATE\":\"${MAXRATE:-}\",\"RAMP\":\"${RAMP:-}\",\"LOAD_FRAC\":\"${LOAD_FRAC:-}\"}}" > "${out}_meta.json"
 for x in .json _points.csv.gz _k6.log; do echo x > "${out}$x"; done
 EOF2
 chmod +x "$TMP/argv_run.sh"
@@ -143,6 +143,21 @@ check "gcp_smoke: gRPC O3 C2 przy suficie O3 (6000)" 1 "$(grep -c '^grpc O3 C2 r
 check "gcp_smoke: REST O1 C0/C2 przy 12000" 2 "$(grep -c '^rest O1 C[02] rate=12000 ' "$TMP/calls.txt")"
 argv gcp_smoke A1_O3_MAX=7000
 check "gcp_smoke: O3 idzie za A1_O3_MAX" 1 "$(grep -c '^grpc O3 C2 rate=7000 ' "$TMP/calls.txt")"
+# --- A2: frakcja SAT (A2_FRAC, domyślnie 0.5) w tempie i w _meta.json; gotowe z inną frakcją = stop (kod 3)
+argv gcp_a2 A2_CFGS=C0 A2_REPS=1
+check "gcp_a2: 6 przebiegów, 50% SAT (REST O1 3500, GraphQL O3 535)" "6 1 1" \
+  "$(calls) $(grep -c '^rest O1 C0 rate=3500 .*FRAC=0.5' "$TMP/calls.txt") $(grep -c '^graphql O3 C0 rate=535 ' "$TMP/calls.txt")"
+check "gcp_a2: LOAD_FRAC w _meta.json" 6 "$(cat "$TMP"/results/t/seria_a/*_meta.json | grep -c '"LOAD_FRAC":"0.5"')"
+argv_keep gcp_a2 A2_CFGS=C0 A2_REPS=1; rc=$?
+check "gcp_a2 powtórzone: gotowe pominięte" "0 0" "$rc $(calls)"
+argv_keep gcp_a2 A2_CFGS=C0 A2_REPS=1 A2_FRAC=0.7; rc=$?
+check "gcp_a2 A2_FRAC=0.7 na gotowych z 0.5: kod 3, nic nie uruchomione" "3 0" "$rc $(calls)"
+check "gcp_a2 inna frakcja: komunikat" tak "$(log_has 'inną frakcję SAT')"
+argv gcp_a2 A2_CFGS=C0 A2_REPS=1 A2_FRAC=0.7
+check "gcp_a2 A2_FRAC=0.7: 70% SAT (REST O1 4900)" 1 "$(grep -c '^rest O1 C0 rate=4900 .*FRAC=0.7' "$TMP/calls.txt")"
+argv gcp_a2 A2_CFGS=C0 A2_REPS=1 A2_FRAC=50; rc=$?
+check "gcp_a2 A2_FRAC=50: zła definicja (kod 2)" 2 $rc
+
 
 # --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
 D=(A1_IFACES=rest A1_OPS=O1 A1_O1_MAX=18000 A1_O1_RAMP=27m)

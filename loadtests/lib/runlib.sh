@@ -36,6 +36,13 @@ ceil_mismatch() { # ceil_mismatch <wynik> <sufit>: 0, gdy gotowy przebieg rampy 
   [ -n "$m" ] && [ "$m" != "$2" ]
 }
 
+frac_conflict() { # frac_conflict <wynik> <frakcja>: 0 (konflikt), gdy gotowy przebieg stałego ruchu A2 ma inną frakcję SAT
+  # (params.LOAD_FRAC) niż <frakcja>. Brak LOAD_FRAC = 0.7 (A2 sprzed parametru A2_FRAC liczyło 70% SAT).
+  done_run "$1" || return 1
+  local f; f=$(jq -r '.params.LOAD_FRAC // "" | if . == "" then "0.7" else . end' "$1_meta.json" 2>/dev/null) || return 1
+  [ "$f" != "$2" ]
+}
+
 park_ceiling() { # park_ceiling <wynik>: pliki przebiegu do <seria>/ceiling<N>k/ (N = jego sufit / 1000), nazwy bez zmian.
   # saturation.py czyta tylko katalog serii (bez podkatalogów), run_blocks.sh wykona przebieg od nowa. Wypisuje cel.
   local f=$1 m d x

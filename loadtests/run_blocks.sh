@@ -49,10 +49,12 @@ LOGDIR=results/blocks_logs; mkdir -p "$LOGDIR"
 
 sat() { local v="SAT_${1^^}_${2}"; echo "${!v}"; }
 pct() { echo $(( $1 * $2 / 100 )); }
+frac_of() { awk -v s="$1" -v f="$2" 'BEGIN{printf "%d", s * f}'; }  # frac_of <SAT> <ułamek>: w dół do całości
 
 # ---- definicje bloków: każdy przebieg = add <plik_wyniku_bez_rozszerzenia> <szacunek_s> <polecenie> ----
 RUN_OUT=(); RUN_EST=(); RUN_CMD=()
-add() { RUN_OUT+=("$1"); RUN_EST+=("$2"); RUN_CMD+=("$3"); RUN_MAX+=("${4:-}"); }  # 4.: sufit rampy (ceil_mismatch)
+# 4.: sufit rampy (ceil_mismatch -> park_ceiling); 5.: frakcja SAT (frac_conflict -> stop z kodem 3)
+add() { RUN_OUT+=("$1"); RUN_EST+=("$2"); RUN_CMD+=("$3"); RUN_MAX+=("${4:-}"); RUN_FRAC+=("${5:-}"); }
 RUN_EXPERIMENT=${RUN_EXPERIMENT:-loadtests/run_experiment.sh}  # inny skrypt tylko w testach (loadtests/tests/test_run_blocks.sh)
 exp_cmd() { # env series iface op cfg rep rate [ZMIENNA=wartość ...] -> polecenie run_experiment.sh
   local e=$1 s=$2 i=$3 o=$4 c=$5 r=$6 rt=$7; shift 7
@@ -60,7 +62,7 @@ exp_cmd() { # env series iface op cfg rep rate [ZMIENNA=wartość ...] -> polece
 }
 
 define_block() {
-  RUN_OUT=(); RUN_EST=(); RUN_CMD=(); RUN_MAX=()
+  RUN_OUT=(); RUN_EST=(); RUN_CMD=(); RUN_MAX=(); RUN_FRAC=()
   case "$1" in
     smoke) # test działania run_blocks.sh: 2 krótkie przebiegi
       local T="WARMUP=10s DURATION=30s COOLDOWN=5s MODE=const"
@@ -190,13 +192,16 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
           "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")" "$max"
       done; done; done; done ;;
 
-    gcp_a2) # A2 na GCP (jakość docelowa): 70% SAT (z $RATES, czyli A1 na GCP), A2_CFGS (C0 C1 C2 C3 C4 C5),
-      # 3 interfejsy x O1/O3 x A2_REPS (5); fazy 30 s + A2_DURATION (300 s) + 30 s.
+    gcp_a2) # A2 na GCP (jakość docelowa): A2_FRAC (domyślnie 0.5) x SAT (z $RATES, czyli A1 na GCP; frakcja zapisana
+      # w _meta.json jako params.LOAD_FRAC), A2_CFGS (C0 C1 C2 C3 C4 C5), 3 interfejsy x O1/O3 x A2_REPS (5);
+      # fazy 30 s + A2_DURATION (300 s) + 30 s. Dlaczego 50%, a nie 70% jak w pilotażu: infra/gcp/README.md.
       # Kolejność losowana w obrębie powtórzenia (ziarno 20261204), zapisana w results/<env>/order_a2_<cfg>_r<N>.txt.
       # A2_ONLY_REPS="1 2" ogranicza blok do wybranych powtórzeń (podział na sesje < 12 h; kolejność z tego samego pliku).
       need_sat || return 1
       local e=$GCP_ENV cfgs=${A2_CFGS:-C0 C1 C2 C3 C4 C5} reps=${A2_REPS:-5} dur=${A2_DURATION:-300s} only=${A2_ONLY_REPS:-} ord n r i o c
+      local frac=${A2_FRAC:-0.5}
       [[ "$dur" =~ ^[0-9]+s$ ]] || { echo "A2_DURATION podawaj w sekundach (np. 180s)" >&2; return 1; }
+      [[ "$frac" =~ ^0\.[0-9]+$ ]] || { echo "A2_FRAC podawaj jako ułamek 0.x (np. 0.5)" >&2; return 1; }
       ord="results/$e/order_a2_${cfgs// /}_r${reps}.txt"; mkdir -p "results/$e"
       [ -s "$ord" ] || python3 -I -c "
 import random, sys
@@ -212,7 +217,8 @@ for r in range(1, reps + 1):
       while read -r n r i o c; do
         [ -z "$only" ] || [[ " $only " == *" $r "* ]] || continue
         add "results/$e/seria_a/${i}_${o}_${c}_${r}" $((60 + ${dur%s} + OVERHEAD_S)) \
-          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" "$(pct "$(sat "$i" "$o")" 70)" WARMUP=30s DURATION="$dur" COOLDOWN=30s MODE=const)"
+          "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" "$(frac_of "$(sat "$i" "$o")" "$frac")" WARMUP=30s DURATION="$dur" COOLDOWN=30s MODE=const LOAD_FRAC="$frac")" \
+          "" "$frac"
       done < <(grep -v '^#' "$ord") ;;
 
     gcp_b_mini) # mini seria B: 1 wariant (B_OP x B_MULT nasycenia, domyślnie O3 x5), C0/C4/C5, 2 powtórzenia, 3 interfejsy;
@@ -287,6 +293,13 @@ for B in "${BLOCKS[@]}"; do
   LOG=$LOGDIR/$B.log; ST=$LOGDIR/$B.tsv
   total=0; todo=0; BAD=()
   conflicts=(); for k in "${!RUN_OUT[@]}"; do cpu_conflict "${RUN_OUT[$k]}" && conflicts+=("${RUN_OUT[$k]#results/}"); done
+  fconf=(); for k in "${!RUN_OUT[@]}"; do [ -n "${RUN_FRAC[k]}" ] && frac_conflict "${RUN_OUT[$k]}" "${RUN_FRAC[k]}" && fconf+=("${RUN_OUT[$k]#results/}"); done
+  if [ ${#fconf[@]} -gt 0 ]; then
+    echo "BŁĄD: ${#fconf[@]} gotowych przebiegów bloku $B ma inną frakcję SAT (params.LOAD_FRAC) niż ${RUN_FRAC[0]}" >&2
+    echo "      (zostałyby pominięte jako gotowe); odsuń je, np. mv results/<env>/seria_a results/<env>/seria_a_frac<x>:" >&2
+    printf "      %s\n" "${fconf[@]:0:5}" >&2
+    RC_ALL=3; break
+  fi
   if [ ${#conflicts[@]} -gt 0 ]; then
     echo "BŁĄD: ${#conflicts[@]} gotowych przebiegów bloku $B ma inny limit CPU aplikacji niż APP_CPUS=${APP_CPUS:-2}" >&2
     echo "      (zostałyby pominięte jako gotowe); odsuń je, np. mv results/<env> results/<env>_app<n>cpu:" >&2

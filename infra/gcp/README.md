@@ -79,7 +79,7 @@ i seed przez sieć, więc szacunek jest z zapasem) + pauza 45 s + przygotowanie 
 | 1 | `gcp_a1`: rampy O1 do 12 000 RPS / 18 min, O3 do 6000 RPS / 9 min (~667 RPS/min jak lokalnie) × C0, C2 × 3 interfejsy × 2 powt.; potem `make_rates.sh` | 24 | ~6,0 h |
 | | **sesja 1 razem** | 30 | **~6,6 h** |
 | | **przerwa:** `gcp_fetch.sh`, przegląd SAT, `rates_gcp.env` do repo, commit, tag `v1.0-a2` | | |
-| 2 | `gcp_a2` powt. 1–2: 70% SAT, C0–C5 × 3 interfejsy × O1/O3, fazy 30 + 300 + 30 s | 72 | **~9,3 h** |
+| 2 | `gcp_a2` powt. 1–2: 50% SAT (`A2_FRAC`), C0–C5 × 3 interfejsy × O1/O3, fazy 30 + 300 + 30 s | 72 | **~9,3 h** |
 | 3 | `gcp_a2` powt. 3–4 | 72 | **~9,3 h** |
 | 4 | `gcp_a2` powt. 5 | 36 | **~4,7 h** |
 | 5 | `gcp_b_mini`: O3 × 5 SAT, legalni 30% SAT, C0/C4/C5 × 3 interfejsy × 2 powt., oś 60/120/90 s | 18 | **~1,9 h** |
@@ -120,6 +120,14 @@ Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.s
   przekracza bramkę CPU generatora (p90 72%, 3 XII):
   `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 --set A1_O1_MAX=18000 --set A1_O1_RAMP=27m gcp_a1` (~2,2 h).
 - **A2: C0 C1 C2 C3 C4 C5, 5 powtórzeń, DURATION 300 s** (`A2_CFGS`, `A2_REPS`, `A2_DURATION`, `A2_ONLY_REPS`).
+- **A2 przy 50% SAT, nie 70% jak w pilotażu** (`A2_FRAC`, domyślnie 0.5; zapis w `_meta.json` jako `params.LOAD_FRAC`).
+  A2 mierzy narzut zabezpieczeń, a nie zachowanie przy przeciążeniu. W prostym modelu kolejki (M/M/1) czas odpowiedzi
+  R = S / (1 − ρ), więc względny wzrost czasu obsługi o δ/S (narzut C1–C5) daje wzrost R ok. (δ/S) / (1 − ρ):
+  przy ρ = 0,7 narzut jest wzmacniany ok. 3,3×, przy ρ = 0,5 ok. 2×, a ogon (p95) rośnie jeszcze szybciej. Przy 70%
+  konfiguracja z dużym narzutem (C5: TLS + JWT + walidacja + limity) może zbliżyć się do ρ ≈ 1 względem SAT wyznaczonego
+  w C0 i A2 mierzyłoby wtedy jej nasycenie zamiast narzutu. Dochodzi niepewność samego SAT (rozrzut powtórzeń A1 5–12%,
+  inna maszyna fizyczna w każdej sesji). 50% zostawia zapas na oba efekty. Gotowe przebiegi A2 z inną frakcją
+  `run_blocks.sh` zatrzymuje kodem 3 (nie pomija ich jako gotowych); brak `LOAD_FRAC` w `_meta.json` oznacza 0.7.
 - **Wariant mini B: O3 × 5** (`B_OP`, `B_MULT`). To najsłabszy z trzech wariantów macierzy, a więc jedyny o realnej
   szansie, że generator go zrealizuje. Oś czasu skrócona do 60/120/90 s (`B_LEGIT_ONLY`, `B_ATTACK_DUR`, `B_RECOVER`; pełna to 120/300/180).
 - Skutki zmiennych (czasy faz, rampa, sufit, siła ataku) zapisuje `_meta.json` każdego przebiegu.
@@ -221,7 +229,7 @@ oczekiwane). 80 zł oznacza, że coś działało za długo albo kampania idzie n
    CPU generatora, ale CPU generatora jest w `_meta.json` każdego przebiegu, a kontroler na końcu wypisuje przebiegi z p90 ≥ 60%.
    Awaryjnie, ręcznie i po przejrzeniu wyników: `loadtests/make_rates.sh --ceil-as-sat gcp results/gcp/rates_gcp.env`
    przyjmuje sufit rampy jako SAT dla kombinacji bez nasycenia (linia z komentarzem „SUFIT rampy (--ceil-as-sat)”,
-   lista w nagłówku pliku). To dolne ograniczenie przepustowości, nie punkt nasycenia, więc A2 przy 70% takiego SAT
+   lista w nagłówku pliku). To dolne ograniczenie przepustowości, nie punkt nasycenia, więc A2 przy `A2_FRAC` takiego SAT
    obciąża serwer słabiej; trzeba to opisać w pracy. `remote_run.sh` flagi nie używa.
 5. **Bramka CPU generatora mierzy 12 000 RPS w REST O1** (`GEN_TEST_RATE`). B mini przy O3 × 5 SAT może wymagać więcej
    (np. 5 × ~2300 = 11 500 RPS O3). Jeśli generator nie nadąży, będzie to widać w `gen_cpu_busy_p90` i w

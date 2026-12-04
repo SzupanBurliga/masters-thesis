@@ -181,7 +181,7 @@ bench_commit
 cat > "${OUT}_meta.json" <<JSON
 {"env":"${ENVNAME}","series":"${SERIES}","iface":"${IFACE}","op":"${OP}","tag":"${TAG}","config":"${CFG}","rep":${REP},"rate":${RATE},
  "flags":{"TLS":${TLS_ENABLED},"AUTH":${AUTH_ENABLED},"VALIDATION":${VALIDATION_ENABLED},"RATELIMIT":${RATELIMIT_ENABLED},"COMPLEXITY":${COMPLEXITY_ENABLED}},
- "params":{"WARMUP":"${WARMUP}","DURATION":"${DURATION}","COOLDOWN":"${COOLDOWN}","ATTACK_RATE":"${ATTACK_RATE:-}","LEGIT_RATE":"${LEGIT_RATE:-}","SIZE":"${SIZE:-}","VARIANT":"${VARIANT:-}","LEVEL":"${LEVEL:-}","LEGIT_ONLY":"${LEGIT_ONLY:-}","ATTACK_DUR":"${ATTACK_DUR:-}","RECOVER":"${RECOVER:-}","BG_RATE":"${BG_RATE:-}","BIG_RATE":"${BIG_RATE:-}","MODE":"${MODE:-}","RAMP":"${RAMP:-}","MAXRATE":"${MAXRATE:-}"},
+ "params":{"WARMUP":"${WARMUP}","DURATION":"${DURATION}","COOLDOWN":"${COOLDOWN}","ATTACK_RATE":"${ATTACK_RATE:-}","LEGIT_RATE":"${LEGIT_RATE:-}","SIZE":"${SIZE:-}","VARIANT":"${VARIANT:-}","LEVEL":"${LEVEL:-}","LEGIT_ONLY":"${LEGIT_ONLY:-}","ATTACK_DUR":"${ATTACK_DUR:-}","RECOVER":"${RECOVER:-}","BG_RATE":"${BG_RATE:-}","BIG_RATE":"${BIG_RATE:-}","MODE":"${MODE:-}","RAMP":"${RAMP:-}","MAXRATE":"${MAXRATE:-}","LOAD_FRAC":"${LOAD_FRAC:-}","LEGIT_OP":"${LEGIT_OP:-}"},
  "commit":"${COMMIT}","dirty":"${DIRTY}","server":"${SERVER:-local}",
  "app_cpus":${APP_CPUS},"app_nano_cpus":${APP_NANO_CPUS},"app_gomaxprocs":${APP_GOMAXPROCS},"pg_cpus":${PG_CPUS:-3},
  "monitoring":${MONITORING},"host":"$(hostname)","start":"${START}","end":"${END}","k6_exit":${K6RC},"oom_killed":"${OOM}","restart_count":"${RESTARTS}",
