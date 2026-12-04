@@ -120,7 +120,8 @@ check "smoke z _meta.json sprzed APP_CPUS, APP_CPUS domyślnie (2): gotowe, 0 wy
 (cd "$TMP" && env RUN_EXPERIMENT="$TMP/fake_run.sh" GCP_ENV=t OVERHEAD_S=45 loadtests/run_blocks.sh --dry-run gcp_a1 > out.txt 2>&1)
 check "gcp_a1 --dry-run: 24 przebiegi" tak "$(log_has 'blok gcp_a1: 24 przebiegów')"
 check "gcp_a1: przebieg O3 szacowany na 9 min + narzut (585 s)" tak "$(grep -q 'rest_O3_ramp_C0_1 *585s' "$TMP/out.txt" && echo tak || echo nie)"
-check "gcp_a1: przebieg O1 szacowany na 18 min + narzut (1125 s)" tak "$(grep -q 'rest_O1_ramp_C0_1 *1125s' "$TMP/out.txt" && echo tak || echo nie)"
+check "gcp_a1: przebieg O1 szacowany na 18 min + narzut (1125 s)" tak "$(grep -q 'graphql_O1_ramp_C0_1 *1125s' "$TMP/out.txt" && echo tak || echo nie)"
+check "gcp_a1: REST O1 szacowany na 27 min + narzut (1665 s)" tak "$(grep -q 'rest_O1_ramp_C0_1 *1665s' "$TMP/out.txt" && echo tak || echo nie)"
 cat > "$TMP/argv_run.sh" <<'EOF2'
 #!/usr/bin/env bash
 out="results/$1/$2/${3}_${TAG:-$4}_${5}_${6}"; mkdir -p "$(dirname "$out")"
@@ -135,7 +136,15 @@ argv() { (cd "$TMP" && rm -rf results && : > calls.txt && env RUN_EXPERIMENT="$T
   loadtests/run_blocks.sh --pause 0 --no-check "$1" > out.txt 2>&1); }
 argv gcp_a1
 check "gcp_a1: O3 do 6000 RPS w 9m" 12 "$(grep -c ' O3 .*MAXRATE=6000 RAMP=9m' "$TMP/calls.txt")"
-check "gcp_a1: O1 do 12000 RPS w 18m" 12 "$(grep -c ' O1 .*MAXRATE=12000 RAMP=18m' "$TMP/calls.txt")"
+check "gcp_a1: GraphQL/gRPC O1 do 12000 RPS w 18m" 8 "$(grep -c '^g[a-z]* O1 .*MAXRATE=12000 RAMP=18m' "$TMP/calls.txt")"
+check "gcp_a1: REST O1 do 18000 RPS w 27m (A1_REST_O1_MAX)" 4 "$(grep -c '^rest O1 .*MAXRATE=18000 RAMP=27m' "$TMP/calls.txt")"
+check "gcp_a1: domyślnie C0 i C2" "12 12 0" "$(grep -c ' C0 rate' "$TMP/calls.txt") $(grep -c ' C2 rate' "$TMP/calls.txt") $(grep -c ' C5 rate' "$TMP/calls.txt")"
+argv gcp_a1 A1_CFGS=C5
+check "gcp_a1 A1_CFGS=C5: 12 ramp, same C5" "12 12" "$(calls) $(grep -c ' C5 rate' "$TMP/calls.txt")"
+check "gcp_a1 A1_CFGS=C5: sufity jak C0/C2 (REST O1 18000/27m, O1 12000/18m, O3 6000/9m)" "2 4 6" \
+  "$(grep -c '^rest O1 C5 .*MAXRATE=18000 RAMP=27m' "$TMP/calls.txt") $(grep -c '^g[a-z]* O1 C5 .*MAXRATE=12000 RAMP=18m' "$TMP/calls.txt") $(grep -c ' O3 C5 .*MAXRATE=6000 RAMP=9m' "$TMP/calls.txt")"
+argv gcp_a1 A1_CFGS=C7; rc=$?
+check "gcp_a1 A1_CFGS=C7: zła definicja (kod 2)" 2 $rc
 argv gcp_a1 A1_O3_MAX=5000 A1_O3_RAMP=8m
 check "gcp_a1: --set A1_O3_MAX/A1_O3_RAMP działa" 12 "$(grep -c ' O3 .*MAXRATE=5000 RAMP=8m' "$TMP/calls.txt")"
 # bramka CPU generatora przy realnym tempie: 50% SAT (rates.env: REST O1 7000, gRPC O3 1530, REST O3 2230) z TLS
@@ -183,10 +192,11 @@ argv gcp_b RATES=loadtests/rates_nosat.env; rc=$?
 check "gcp_b bez SAT: zła definicja (kod 2)" 2 $rc
 
 # --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
-D=(A1_IFACES=rest A1_OPS=O1 A1_O1_MAX=18000 A1_O1_RAMP=27m)
+D=(A1_IFACES=rest A1_OPS=O1)                  # REST O1 domyślnie 18000 w 27m (A1_REST_O1_MAX/RAMP)
+OLD=(A1_REST_O1_MAX=12000 A1_REST_O1_RAMP=18m)
 argv gcp_a1 "${D[@]}"
 check "dogrywka: 4 przebiegi, wszystkie rest O1 do 18000 w 27m" "4 4" "$(calls) $(grep -c '^rest O1 C[02] .*MAXRATE=18000 RAMP=27m' "$TMP/calls.txt")"
-argv gcp_a1                                   # pełne A1 z sufitem 12000 (24 gotowe)
+argv gcp_a1 "${OLD[@]}"                       # pełne A1 z sufitem REST O1 12000 (24 gotowe)
 (cd "$TMP" && env RUN_EXPERIMENT="$TMP/argv_run.sh" GCP_ENV=t OVERHEAD_S=45 "${D[@]}" loadtests/run_blocks.sh --dry-run gcp_a1 > out.txt 2>&1)
 check "dogrywka --dry-run: do zrobienia 4 (stare z sufitem 12000 nie są gotowe)" tak "$(log_has 'blok gcp_a1: 4 przebiegów, do zrobienia 4')"
 check "dogrywka --dry-run: 4 do przeniesienia, nic nie przeniesione" "4 nie" \
@@ -201,7 +211,7 @@ check "dogrywka: pozostałe 20 przebiegów nietknięte" 20 "$(ls "$TMP"/results/
 check "dogrywka: przeniesienie w logu bloku" 4 "$(grep -c 'sufit 12000: .*ceiling12k' "$TMP/results/blocks_logs/gcp_a1.log")"
 argv_keep gcp_a1 "${D[@]}"
 check "dogrywka powtórzona: gotowe pominięte (0 wywołań)" 0 "$(calls)"
-argv_keep gcp_a1 A1_IFACES=rest A1_OPS=O1             # sufit 12000 znowu: nowe 18000 do ceiling18k
+argv_keep gcp_a1 "${D[@]}" "${OLD[@]}"                # sufit 12000 znowu: nowe 18000 do ceiling18k
 check "powrót do sufitu 12000: 4 wywołania, ceiling18k z 4 przebiegami" "4 4" "$(calls) $(ls "$TMP"/results/t/seria_a/ceiling18k/*_meta.json | wc -l)"
 argv_keep gcp_a1 "${D[@]}"; rc=$?                      # ceiling12k ma już te nazwy: nie nadpisuje, kod 3
 check "ceiling12k zajęty: kod 3, nic nie uruchomione" "3 0" "$rc $(calls)"

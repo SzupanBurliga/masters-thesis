@@ -108,16 +108,18 @@ czyste (wyłączenie: `A2_TAG_CHECK=0`).
 
 Decyzje przyjęte w kodzie (domyślne w `run_blocks.sh`; zmiana przez `gcp_run.sh --set ZMIENNA=WARTOŚĆ`, wielokrotnie):
 - **A1 O1 do 12 000 RPS w 18 min.** Lokalnie REST O1 i gRPC O1 ograniczał wspólny host (aplikacja zajmowała 129% i 155%
-  z 200%), więc na osobnym generatorze aplikacja może przenieść więcej niż 8000.
+  z 200%), więc na osobnym generatorze aplikacja może przenieść więcej niż 8000. **REST O1 do 18 000 w 27 min**
+  (`A1_REST_O1_MAX`, `A1_REST_O1_RAMP`; dogrywka 3 XII: z 1 CPU nie nasycił się do 12 000, SAT 16 160).
+- **Rampy C5 w kalibracji** (`A1_CFGS`, domyślnie `C0 C2`): utrata przepustowości przy pełnym zestawie zabezpieczeń.
+  Same C5 dla wszystkich interfejsów i O1/O3, 2 powtórzenia, te same sufity: `--set A1_CFGS=C5 gcp_a1` (12 ramp).
 - **A1 O3 do 6000 RPS w 9 min** (było 4000 / 6 min; tempo bez zmian, ~667 RPS/min). A1 z 2 CPU aplikacji (2 XII 2026)
   nie nasyciła REST i gRPC O3 do sufitu 4000, a REST O3 zużywał przy 3940 RPS ok. 1 rdzeń aplikacji (97% w `docker stats`),
   więc przy `APP_CPUS=1` nasyciłby się w okolicy sufitu. Koszt: +12 × 3 min ≈ +0,6 h. Zmiana: `--set A1_O3_MAX=… --set A1_O3_RAMP=…m`.
 - **Dogrywka części A1** (`A1_IFACES`, `A1_OPS`): np. REST O1 z sufitem 18 000 w 27 min (A1 z 1 CPU, 3 XII 2026: REST O1
   bez nasycenia do 12 000). Gotowe rampy z innym sufitem (`params.MAXRATE` w `_meta.json`) `run_blocks.sh` przenosi przed
   blokiem do `seria_a/ceiling<N>k/` (np. `ceiling12k/`): nie są pomijane jako gotowe, a `saturation.py` ich nie czyta
-  (tylko katalog serii). Działa też na generatorze (trwały dysk). Bez `gcp_smoke`, bo jego REST O1 C2 przy 12 000
-  przekracza bramkę CPU generatora (p90 72%, 3 XII):
-  `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 --set A1_O1_MAX=18000 --set A1_O1_RAMP=27m gcp_a1` (~2,2 h).
+  (tylko katalog serii). Działa też na generatorze (trwały dysk). Dogrywka z 3 XII:
+  `infra/gcp/gcp_run.sh --set A1_IFACES=rest --set A1_OPS=O1 gcp_a1` (~2,2 h; sufit 18 000 / 27 min jest już domyślny).
 - **Bramka CPU generatora w `gcp_smoke` przy realnym tempie pomiarów**, nie przy suficie rampy (3 XII REST O1 C2 przy
   12 000 RPS dał p90 72%, ale przy przeciążonym serwerze, gdy k6 dokłada VU): REST O1 C2 i gRPC O3 C2 przy
   `GEN_FRAC` (domyślnie `A2_FRAC`) × SAT oraz przebieg serii B w C5 (legalni 30% SAT REST O3 + napastnik

@@ -189,14 +189,19 @@ for n,(i,c) in enumerate(runs,1): print(n,i,c)" > "$ord"
         "$(exp_cmd "$e" seria_b rest O3 C5 1 "$lr" TAG="O3gen_atk${atk}" LEGIT_OP="$lop" LEGIT_RATE="$lr" ATTACK_RATE="$atk" LEGIT_ONLY=10 ATTACK_DUR=50 RECOVER=10)" ;;
 
     gcp_a1) # A1 na GCP: nachylenie jak lokalnie (~667 RPS/min): O1 do A1_O1_MAX (12000) w A1_O1_RAMP (18m; lokalnie
-      # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), O3 do A1_O3_MAX (6000) w A1_O3_RAMP (9m;
-      # było 4000/6m: REST O3 przy 2 CPU zużywał ~1 rdzeń przy 3940 RPS, więc przy APP_CPUS=1 nasyciłby się na suficie);
-      # C0 i C2, 2 powtórzenia; kolejność powt. -> konfiguracja -> operacja -> interfejs.
-      # Dogrywka części kombinacji: A1_IFACES (rest graphql grpc), A1_OPS (O1 O3), np. REST O1 z wyższym sufitem.
+      # 8000/12m — na osobnym generatorze aplikacja może przenieść więcej), REST O1 do A1_REST_O1_MAX (18000) w
+      # A1_REST_O1_RAMP (27m; dogrywka 3 XII: REST O1 z 1 CPU nie nasycił się do 12000), O3 do A1_O3_MAX (6000) w
+      # A1_O3_RAMP (9m; było 4000/6m: REST O3 przy 2 CPU zużywał ~1 rdzeń przy 3940 RPS, więc przy APP_CPUS=1 nasyciłby
+      # się na suficie); A1_CFGS (C0 C2; C5 = utrata przepustowości przy pełnym zestawie zabezpieczeń), 2 powtórzenia;
+      # kolejność powt. -> konfiguracja -> operacja -> interfejs.
+      # Dogrywka części kombinacji: A1_IFACES (rest graphql grpc), A1_OPS (O1 O3), A1_CFGS, np. same rampy C5.
       # Gotowe rampy z innym sufitem (params.MAXRATE) trafiają przed blokiem do seria_a/ceiling<N>k/ (park_ceiling).
       local e=$GCP_ENV r c o i max ramp
-      for r in 1 2; do for c in C0 C2; do for o in ${A1_OPS:-O1 O3}; do for i in ${A1_IFACES:-rest graphql grpc}; do
-        if [ "$o" = O1 ]; then max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; else max=${A1_O3_MAX:-6000}; ramp=${A1_O3_RAMP:-9m}; fi
+      for r in 1 2; do for c in ${A1_CFGS:-C0 C2}; do for o in ${A1_OPS:-O1 O3}; do for i in ${A1_IFACES:-rest graphql grpc}; do
+        [[ "$c" =~ ^C[0-5]$ ]] || { echo "A1_CFGS: nieznana konfiguracja $c" >&2; return 1; }
+        if [ "$o" = O3 ]; then max=${A1_O3_MAX:-6000}; ramp=${A1_O3_RAMP:-9m}
+        elif [ "$i" = rest ]; then max=${A1_REST_O1_MAX:-18000}; ramp=${A1_REST_O1_RAMP:-27m}
+        else max=${A1_O1_MAX:-12000}; ramp=${A1_O1_RAMP:-18m}; fi
         [[ "$ramp" =~ ^[0-9]+m$ ]] || { echo "A1_*_RAMP podawaj w minutach (np. 12m)" >&2; return 1; }
         add "results/$e/seria_a/${i}_${o}_ramp_${c}_${r}" $(( ${ramp%m} * 60 + OVERHEAD_S )) \
           "$(exp_cmd "$e" seria_a "$i" "$o" "$c" "$r" 100 MODE=ramp RAMP="$ramp" MAXRATE="$max" WARMUP=0s DURATION=1s COOLDOWN=0s TAG="${o}_ramp")" "$max"
