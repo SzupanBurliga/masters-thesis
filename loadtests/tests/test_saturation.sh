@@ -18,4 +18,21 @@ check "run_complete: punkty bez _meta.json" False "$(rc bez_meta)"
 check "run_complete: _meta.json z k6_exit 0" True "$(rc ok)"
 check "run_complete: _meta.json z k6_exit 99" False "$(rc k6fail)"
 check "run_complete: uszkodzony _meta.json" False "$(rc zly)"
+
+# windows(): strumieniowo (gzip -dc | grep, porcje), tylko *_req_duration; poprawne = expected_response true albo gRPC status 0
+{
+  echo "metric_name,timestamp,metric_value,check,error,error_code,expected_response,group,method,name,proto,scenario,service,status"
+  for t in 1000 1001 1005 1009; do
+    echo "http_reqs,$t,1,,,,true,,GET,x,HTTP/1.1,ramp,,200"
+    echo "http_req_duration,$t,2.0,,,,true,,GET,x,HTTP/1.1,ramp,,200"
+  done
+  echo 'http_req_duration,1003,99.0,,"dial tcp: a, b",1211,false,,GET,x,HTTP/1.1,ramp,,0'
+  echo "grpc_req_duration,1012,4.0,,,,,,,,,ramp,svc,0"
+  echo "grpc_req_duration,1013,50.0,,,,,,,,,ramp,svc,14"
+  echo "http_req_duration,1015,6.0,,,,true,,GET,x,HTTP/1.1,ramp,,200"
+} | gzip > "$TMP/syn_points.csv.gz"
+win() { "$PY" -c "import sys; sys.path.insert(0, '$ROOT/analysis'); from saturation import windows
+g = windows('$TMP/syn_points.csv.gz'); print(' '.join(f'{w}:{r.rps:g}/{r.ok_frac:g}/{r.p50:g}/{int(r.t0)}' for w, r in g.iterrows()))"; }
+check "windows: okna 10 s od pierwszego żądania (rps/ok_frac/p50/t0), błędy i gRPC status != 0 poza p50" \
+  "0:0.5/0.8/2/1000 10:0.3/0.666667/5/1010" "$(win)"
 exit $fail
