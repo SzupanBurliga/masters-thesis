@@ -39,6 +39,37 @@ def _resources(path):
 B_DEFAULTS = {"LEGIT_ONLY": 120, "ATTACK_DUR": 300, "RECOVER": 180}
 
 
+def _cpu_window(path, t0, t1):
+    """Średnie CPU kontenera (docker stats, % jednego rdzenia) z próbek o czasie uniksowym w [t0, t1)."""
+    path = Path(path)
+    if not path.exists():
+        return np.nan
+    d = pd.read_csv(path, usecols=["ts", "cpu_perc"])
+    d = d[(d.ts >= t0) & (d.ts < t1)]
+    return float(d.cpu_perc.str.rstrip("%").astype(float).mean()) if len(d) else np.nan
+
+
+def cpu_per_request(pts, meta, resources_path):
+    """A2 (stały ruch): CPU aplikacji w fazie pomiaru i koszt CPU na obsłużone żądanie.
+
+    measure_cpu: średnie CPU kontenera aplikacji (% rdzenia) w oknie pomiaru [WARMUP, WARMUP + DURATION) od pierwszego
+    żądania (cpu_mean z całego pliku obejmuje też start, rozgrzewkę i wystygnięcie); measure_rps_ok: poprawne odpowiedzi
+    na sekundę w tym oknie; cpu_ms_per_req = measure_cpu / 100 * 1000 / measure_rps_ok, czyli milisekundy czasu rdzenia
+    na obsłużone żądanie. Przy stałym tempie różnice między C0-C5 pokazują narzut zabezpieczeń po stronie serwera
+    niezależnie od kolejki (p50/p95 rosną z obciążeniem nieliniowo, CPU na żądanie nie)."""
+    params = meta["params"]
+    if meta.get("series") != "seria_a" or meta.get("tag", "").endswith("_ramp") or "t_min" not in pts.attrs:
+        return {}
+    W, D = _secs(params.get("WARMUP")), _secs(params.get("DURATION"))
+    if not D:
+        return {}
+    w = _window(pts, W, W + D, "measure")
+    rps_ok = float(w["ok"].sum()) / D
+    cpu = _cpu_window(resources_path, pts.attrs["t_min"] + W, pts.attrs["t_min"] + W + D)
+    return {"measure_cpu": cpu, "measure_rps_ok": rps_ok,
+            "cpu_ms_per_req": cpu * 10 / rps_ok if rps_ok > 0 and np.isfinite(cpu) else np.nan}
+
+
 def _secs(v, default=None):
     """'90s' | '10m' | '1h' | '120' -> sekundy."""
     if v in (None, ""):
@@ -220,6 +251,7 @@ def load_series(results_dir, env, series, keep=None):
         pts = load_points(base + "_points.csv.gz")
         if pts is not None:
             row.update(point_metrics(pts, meta))
+            row.update(cpu_per_request(pts, meta, base + "_resources.csv"))
         del pts  # jeden plik punktów w pamięci na raz
         row.update(_resources(Path(base + "_resources.csv")))
         row["dist_sample_gap_s"] = sample_gap(base + "_resources.csv")

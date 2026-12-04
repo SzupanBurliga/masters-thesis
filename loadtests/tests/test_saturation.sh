@@ -35,4 +35,17 @@ win() { "$PY" -c "import sys; sys.path.insert(0, '$ROOT/analysis'); from saturat
 g = windows('$TMP/syn_points.csv.gz'); print(' '.join(f'{w}:{r.rps:g}/{r.ok_frac:g}/{r.p50:g}/{int(r.t0)}' for w, r in g.iterrows()))"; }
 check "windows: okna 10 s od pierwszego żądania (rps/ok_frac/p50/t0), błędy i gRPC status != 0 poza p50" \
   "0:0.5/0.8/2/1000 10:0.3/0.666667/5/1010" "$(win)"
+
+# load.cpu_per_request (A2): CPU aplikacji w oknie pomiaru [WARMUP, WARMUP+DURATION) od pierwszego żądania / poprawne RPS
+{
+  echo "metric_name,timestamp,metric_value,check,error,error_code,expected_response,group,method,name,proto,scenario,service,status"
+  echo "http_req_duration,2000,1.0,,,,true,,GET,x,HTTP/1.1,measure,,200"                     # rozgrzewka (t=0)
+  for t in $(seq 2010 2019); do for k in 1 2 3 4 5; do echo "http_req_duration,$t,1.0,,,,true,,GET,x,HTTP/1.1,measure,,200"; done; done
+  echo "http_req_duration,2015,1.0,,,,false,,GET,x,HTTP/1.1,measure,,429"                    # niepoprawna: poza RPS
+} | gzip > "$TMP/a2_points.csv.gz"
+printf 'ts,cpu_perc,mem_used,mem_limit\n2001.5,90.00%%,1MiB,2GiB\n2012.0,40.00%%,1MiB,2GiB\n2018.0,60.00%%,1MiB,2GiB\n2025.0,95.00%%,1MiB,2GiB\n' > "$TMP/a2_resources.csv"
+cpr() { "$PY" -c "import sys; sys.path.insert(0, '$ROOT/analysis'); import load
+p = load.load_points('$TMP/a2_points.csv.gz'); m = {'series': 'seria_a', 'tag': 'O1', 'params': {'WARMUP': '10s', 'DURATION': '10s'}}
+r = load.cpu_per_request(p, m, '$TMP/a2_resources.csv'); print(f\"{r['measure_cpu']:g} {r['measure_rps_ok']:g} {r['cpu_ms_per_req']:g}\")"; }
+check "cpu_per_request: CPU 50% w oknie pomiaru, 5 poprawnych RPS -> 100 ms rdzenia na żądanie" "50 5 100" "$(cpr)"
 exit $fail

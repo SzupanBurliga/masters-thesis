@@ -11,13 +11,15 @@ Wejście (układ z loadtests/run_blocks.sh, bloki gcp_a1 / gcp_a2 / gcp_b_mini):
       (pliki seria_a_saturation_<op>_ramp[_C2]_summary.csv; brakujące są liczone automatycznie)
   A2: results/<env>/seria_a/<iface>_<op>_<cfg>_<rep>_*          (tag == op, stały ruch)
   B:  results/<env>/seria_b/<iface>_<tag>_<cfg>_<rep>_*         (C0/C4/C5)
-Wyjście w --out: a1_nasycenie.png, a2_p95.png, b_napastnik[_<tag>].png, tabele *.csv i slajdy.md (tabele w Markdown).
+Wyjście w --out: a1_nasycenie.png, a2_p95.png, a2_cpu_na_zadanie.png, b_napastnik[_<tag>].png, tabele *.csv i slajdy.md (tabele w Markdown).
 
 Zasady liczenia (jak w analysis/stats.py i load.py):
   - A1: punkt nasycenia przebiegu = sat_rps (saturation.py); brak nasycenia do sufitu rampy -> peak_rps z oznaczeniem ">=".
     W tabeli mediana z powtórzeń (odporna na pojedynczy fałszywy wcześniejszy punkt), obok wartości powtórzeń.
-  - A2: p95 z fazy pomiarowej, tylko poprawne odpowiedzi (measure_p95); CPU = średnie CPU kontenera aplikacji
-    (docker stats, % jednego rdzenia). Mediana z powtórzeń bez przebiegów z flagą dist_disturbed; narzut = mediana / mediana C0 - 1.
+  - A2: p50 i p95 z fazy pomiarowej, tylko poprawne odpowiedzi (measure_p50/p95); CPU = średnie CPU kontenera aplikacji
+    w fazie pomiaru (docker stats, % jednego rdzenia); CPU na żądanie = ms czasu rdzenia na obsłużone żądanie
+    (load.cpu_per_request). Mediana z powtórzeń bez przebiegów z flagą dist_disturbed; narzut = mediana / mediana C0 - 1.
+    Frakcja SAT w tytule z _meta.json (params.LOAD_FRAC).
   - B: p95 legalnych (tylko poprawne) w oknach przed / w trakcie / po ataku (load.point_metrics), mediana z powtórzeń;
     "napastnik odrzucony" = odsetek żądań napastnika bez poprawnej odpowiedzi w czasie ataku (429/401/413/błąd/timeout).
 """
@@ -171,6 +173,42 @@ def a1(env, out):
 
 
 # ------------------------------------------------------------------ A2
+def _a2_panels(df, tab, col, title, subtitle, ylabel, out, name):
+    """Wykres A2: panel na operację, linia na interfejs, punkt = mediana (tab[col]), kreska = min-max powtórzeń (df[col])."""
+    ops = [o for o in ("O1", "O3") if o in set(tab.op)]
+    fig, axes = new_fig(len(ops), title, subtitle)
+    for ax, op in zip(axes, ops):
+        cfgs = [c for c in ORDER if c in set(tab[tab.op == op].config)]
+        xs = {c: i for i, c in enumerate(cfgs)}
+        for iface, label in IFACES:
+            s = tab[(tab.iface == iface) & (tab.op == op)].set_index("config").reindex(cfgs).dropna(subset=[col])
+            if s.empty:
+                continue
+            x = [xs[c] for c in s.index]
+            ok = df[(df.iface == iface) & (df.op == op) & ~df.get("dist_disturbed", pd.Series(False, index=df.index)).eq(True)]
+            rng = ok.groupby("config")[col].agg(["min", "max"]).reindex(s.index)
+            ax.vlines(x, rng["min"], rng["max"], color=COLORS[iface], linewidth=1, alpha=0.5, zorder=2)
+            ax.plot(x, s[col], color=COLORS[iface], linewidth=2, marker="o", markersize=6,
+                    markeredgecolor=SURFACE, markeredgewidth=1.5, zorder=3, label=label)
+            ax.annotate(label, (x[-1], s[col].iloc[-1]), xytext=(6, 0), textcoords="offset points",
+                        va="center", fontsize=8, color=INK)
+        ax.set_xticks(range(len(cfgs)), cfgs, color=INK)
+        ax.set_xlim(-0.3, len(cfgs) - 0.4)
+        ax.set_ylim(0, ax.get_ylim()[1] * 1.05)
+        ax.set_title(OP_DESC[op], loc="left", fontsize=10, color=INK)
+        ax.set_ylabel(ylabel, color=INK)
+        ax.set_xlabel("C1 TLS · C2 +JWT · C3 +walidacja · C4 +rate limit · C5 +złożoność", fontsize=7.5, color=INK2)
+    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
+    save(fig, out, name)
+
+
+def load_frac(df):
+    """Frakcja SAT z _meta.json (params.LOAD_FRAC; brak = 0.7, A2 sprzed parametru A2_FRAC) jako tekst "50%"."""
+    f = df.get("param_LOAD_FRAC", pd.Series("", index=df.index)).fillna("").replace("", "0.7").astype(float)
+    vals = sorted({round(v * 100) for v in f})
+    return "/".join(f"{v}%" for v in vals)
+
+
 def a2(env, out):
     df = load_series(RESULTS, env, "seria_a",
                      keep=lambda m: m.get("tag") == m.get("op") and m.get("params", {}).get("MODE", "const") != "ramp")
@@ -178,38 +216,29 @@ def a2(env, out):
         print(f"A2: brak przebiegów ze stałym ruchem w results/{env}/seria_a", file=sys.stderr)
         return None, None
     p95 = overhead(df, "measure_p95")
-    cpu = overhead(df, "cpu_mean").rename(columns={"median": "cpu", "vs_C0_pct": "cpu_vs_C0_pct"})
-    tab = p95.merge(cpu[["iface", "op", "config", "cpu", "cpu_vs_C0_pct"]], on=["iface", "op", "config"], how="left")
+    p50 = overhead(df, "measure_p50").rename(columns={"median": "p50", "vs_C0_pct": "p50_vs_C0_pct"})
+    # CPU aplikacji w fazie pomiaru i CPU na obsłużone żądanie (load.cpu_per_request); cpu_mean (cały plik) tylko awaryjnie
+    cpu_col = "measure_cpu" if df.get("measure_cpu", pd.Series(dtype=float)).notna().any() else "cpu_mean"
+    cpu = overhead(df, cpu_col).rename(columns={"median": "cpu", "vs_C0_pct": "cpu_vs_C0_pct"})
+    tab = p95.merge(p50[["iface", "op", "config", "p50", "p50_vs_C0_pct"]], on=["iface", "op", "config"], how="left")
+    tab = tab.merge(cpu[["iface", "op", "config", "cpu", "cpu_vs_C0_pct"]], on=["iface", "op", "config"], how="left")
+    if df.get("cpu_ms_per_req", pd.Series(dtype=float)).notna().any():
+        cpr = overhead(df, "cpu_ms_per_req").rename(columns={"median": "cpu_ms_per_req", "vs_C0_pct": "cpu_req_vs_C0_pct"})
+        tab = tab.merge(cpr[["iface", "op", "config", "cpu_ms_per_req", "cpu_req_vs_C0_pct"]], on=["iface", "op", "config"], how="left")
+    else:
+        tab["cpu_ms_per_req"], tab["cpu_req_vs_C0_pct"] = np.nan, np.nan
     tab.to_csv(out / "a2_narzut.csv", index=False)
 
-    ops = [o for o in ("O1", "O3") if o in set(tab.op)]
-    n_txt = n_range(tab.n)
-    fig, axes = new_fig(len(ops), "A2: p95 opóźnienia przy stałym ruchu (70% nasycenia C0) w konfiguracjach C0-C5",
-                        f"env {env}; punkt = mediana z {n_txt} powtórzeń (bez zakłóconych), pionowa kreska = min-max powtórzeń; "
-                        "tylko poprawne odpowiedzi, faza pomiaru")
-    for ax, op in zip(axes, ops):
-        cfgs = [c for c in ORDER if c in set(tab[tab.op == op].config)]
-        xs = {c: i for i, c in enumerate(cfgs)}
-        for iface, label in IFACES:
-            s = tab[(tab.iface == iface) & (tab.op == op)].set_index("config").reindex(cfgs).dropna(subset=["median"])
-            if s.empty:
-                continue
-            x = [xs[c] for c in s.index]
-            ok = df[(df.iface == iface) & (df.op == op) & ~df.get("dist_disturbed", pd.Series(False, index=df.index)).eq(True)]
-            rng = ok.groupby("config").measure_p95.agg(["min", "max"]).reindex(s.index)
-            ax.vlines(x, rng["min"], rng["max"], color=COLORS[iface], linewidth=1, alpha=0.5, zorder=2)
-            ax.plot(x, s["median"], color=COLORS[iface], linewidth=2, marker="o", markersize=6,
-                    markeredgecolor=SURFACE, markeredgewidth=1.5, zorder=3, label=label)
-            ax.annotate(label, (x[-1], s["median"].iloc[-1]), xytext=(6, 0), textcoords="offset points",
-                        va="center", fontsize=8, color=INK)
-        ax.set_xticks(range(len(cfgs)), cfgs, color=INK)
-        ax.set_xlim(-0.3, len(cfgs) - 0.4)
-        ax.set_ylim(0, ax.get_ylim()[1] * 1.05)
-        ax.set_title(OP_DESC[op], loc="left", fontsize=10, color=INK)
-        ax.set_ylabel("p95 [ms]", color=INK)
-        ax.set_xlabel("C1 TLS · C2 +JWT · C3 +walidacja · C4 +rate limit · C5 +złożoność", fontsize=7.5, color=INK2)
-    axes[0].legend(frameon=False, fontsize=8, loc="upper left")
-    save(fig, out, "a2_p95.png")
+    frac, n_txt = load_frac(df), n_range(tab.n)
+    common = f"env {env}; punkt = mediana z {n_txt} powtórzeń (bez zakłóconych), pionowa kreska = min-max powtórzeń; "
+    _a2_panels(df, tab.rename(columns={"median": "measure_p95"}), "measure_p95",
+               f"A2: p95 opóźnienia przy stałym ruchu ({frac} nasycenia C0) w konfiguracjach C0-C5",
+               common + "tylko poprawne odpowiedzi, faza pomiaru", "p95 [ms]", out, "a2_p95.png")
+    if tab.cpu_ms_per_req.notna().any():
+        _a2_panels(df, tab, "cpu_ms_per_req",
+                   f"A2: CPU aplikacji na obsłużone żądanie ({frac} nasycenia C0) w konfiguracjach C0-C5",
+                   common + "CPU kontenera w fazie pomiaru / poprawne odpowiedzi na sekundę",
+                   "CPU [ms rdzenia / żądanie]", out, "a2_cpu_na_zadanie.png")
 
     t = tab.copy()
     t["interfejs"] = t.iface.map(LABEL)
@@ -218,8 +247,9 @@ def a2(env, out):
     t = t.sort_values(["op", "iface_order", "cfg_order"])
     md = pd.DataFrame({
         "operacja": t.op, "interfejs": t.interfejs, "konf.": t.config,
-        "p95 [ms]": t["median"].map(num), "p95 vs C0": t.vs_C0_pct.map(pct),
-        "CPU app [%]": t.cpu.map(lambda v: num(v, 0)), "CPU vs C0": t.cpu_vs_C0_pct.map(pct),
+        "p50 [ms]": t.p50.map(num), "p95 [ms]": t["median"].map(num), "p95 vs C0": t.vs_C0_pct.map(pct),
+        "CPU app [%]": t.cpu.map(lambda v: num(v, 0)),
+        "CPU/żąd. [ms]": t.cpu_ms_per_req.map(lambda v: num(v, 3)), "CPU/żąd. vs C0": t.cpu_req_vs_C0_pct.map(pct),
         "n (zakł.)": [f"{int(a)}" + (f" ({int(b)})" if b else "") for a, b in zip(t.n, t.n_disturbed)],
     })
     # kompaktowa macierz narzutu p95 (wiersze: interfejs x operacja, kolumny: konfiguracje) na slajd
@@ -304,9 +334,12 @@ def main():
         md += ["## Slajd 1: A1, punkt nasycenia C0 vs C2", "", "![](a1_nasycenie.png)", "", md_table(t1), ""]
     t2, mat = a2(e2, out)
     if t2 is not None:
-        md += ["## Slajd 2: A2, narzut C0-C5", "", "![](a2_p95.png)", "",
-               "Narzut p95 względem C0 (mediana z powtórzeń):", "", md_table(mat), "",
-               "Szczegóły (p95 i CPU aplikacji, mediany z powtórzeń; CPU w % jednego rdzenia):", "", md_table(t2), ""]
+        md += ["## Slajd 2: A2, narzut C0-C5", "", "![](a2_p95.png)", ""]
+        if (out / "a2_cpu_na_zadanie.png").exists():
+            md += ["![](a2_cpu_na_zadanie.png)", ""]
+        md += ["Narzut p95 względem C0 (mediana z powtórzeń):", "", md_table(mat), "",
+               "Szczegóły (mediany z powtórzeń; CPU app = CPU kontenera w fazie pomiaru w % jednego rdzenia; "
+               "CPU/żąd. = ms czasu rdzenia na obsłużone żądanie):", "", md_table(t2), ""]
     t3 = b(e3, out)
     for tag, t in t3:
         img = f"b_napastnik{'' if len(t3) == 1 else '_' + tag}.png"
