@@ -53,8 +53,8 @@ Obie maszyny: Ubuntu 24.04, `min_cpu_platform = "Intel Ice Lake"`, ta sama stref
 | `gcp_up.sh` | laptop | `terraform plan/apply` z bieżącym IP, zapis `gcp.env` |
 | `gcp_run.sh <bloki>` | laptop | start, SSH, synchronizacja, przygotowanie, kontroler w tmux na generatorze |
 | `remote_run.sh` | generator | `run_blocks.sh --reset-db`, `make_rates.sh` po A1, kopia do GCS, wyłączenie obu VM |
-| `gcp_status.sh` | laptop | stan maszyn (czy TERMINATED) i ostatnie wpisy kontrolera |
-| `gcp_fetch.sh` | laptop | wyniki z kubełka do `results/` |
+| `gcp_status.sh` | laptop | stan maszyn (czy TERMINATED), ostatnie wpisy kontrolera, a przy działającym generatorze stan z ostatnio zmienianego logu bloku i ekran sesji tmux `bench` |
+| `gcp_fetch.sh` | laptop | wyniki z kubełka do `results/`: domyślnie tylko `results/gcp` (bez `seria_*/ceiling*/`), `results/gcp_bmini` i `results/blocks_logs`; `--ceiling` dokłada rampy z innym sufitem, `--all` cały kubełek (archiwa `*_broken`, `*_app2cpu`, `gcp_smoke`) |
 | `gcp_teardown.sh` | laptop | pobranie wyników, `terraform destroy`, sprzątanie i kontrola przez `gcloud` |
 
 Zmiany w `loadtests/` (działają też lokalnie, bez zmian zachowania przy pustym `SERVER`):
