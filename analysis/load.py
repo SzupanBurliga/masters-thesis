@@ -6,6 +6,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from points import LAT, latency_rows  # noqa: E402,F401
+
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 
 
@@ -32,7 +35,6 @@ def _resources(path):
     return {"cpu_mean": cpu.mean(), "cpu_max": cpu.max(), "mem_max_mib": df["mem_used"].map(mib).max()}
 
 
-LAT = ("http_req_duration", "grpc_req_duration")
 # domyślne osie czasu serii B (sekundy), gdy meta nie zawiera nadpisania
 B_DEFAULTS = {"LEGIT_ONLY": 120, "ATTACK_DUR": 300, "RECOVER": 180}
 
@@ -47,28 +49,22 @@ def _secs(v, default=None):
 
 
 def load_points(path):
-    """Czyta *_points.csv.gz (k6): tylko latencje; zwraca t (s od startu), ms, ok, scenario.
+    """Czyta *_points.csv.gz (k6): tylko latencje; zwraca t (s od pierwszego żądania), ms, ok, scenario;
+    attrs["t_min"] = czas uniksowy pierwszego żądania (do zestawienia z docker stats).
 
     ok = odpowiedź poprawna: expected_response=true (HTTP) lub status=0 (gRPC). Błędy, 4xx (w tym 429)
-    i odrzucenia nie wchodzą do percentyli (zasada 11.3 planu).
+    i odrzucenia nie wchodzą do percentyli (zasada 11.3 planu). Czytanie strumieniowe (points.latency_rows).
     """
     path = Path(path)
     if not path.exists():
         return None
-    parts = []
-    cols = ["metric_name", "timestamp", "metric_value", "expected_response", "scenario", "status"]
-    for chunk in pd.read_csv(path, usecols=cols, dtype=str, chunksize=500_000):
-        parts.append(chunk[chunk["metric_name"].isin(LAT)])
-    if not parts:
-        return None
-    df = pd.concat(parts, ignore_index=True)
+    df = latency_rows(path, extra=("scenario",))
     if df.empty:
         return None
-    t = df["timestamp"].astype(float)
-    ok = df["expected_response"].map({"true": True, "false": False})
-    ok = ok.where(ok.notna(), df["status"] == "0").astype(bool)
-    out = pd.DataFrame({"t": t - t.min(), "ms": df["metric_value"].astype(float), "ok": ok, "scenario": df["scenario"]})
-    return out
+    t_min = float(df["t"].min())
+    df["t"] = df["t"] - t_min
+    df.attrs["t_min"] = t_min
+    return df
 
 
 def _window(pts, t0, t1, scenario=None):
@@ -224,6 +220,7 @@ def load_series(results_dir, env, series, keep=None):
         pts = load_points(base + "_points.csv.gz")
         if pts is not None:
             row.update(point_metrics(pts, meta))
+        del pts  # jeden plik punktów w pamięci na raz
         row.update(_resources(Path(base + "_resources.csv")))
         row["dist_sample_gap_s"] = sample_gap(base + "_resources.csv")
         if np.isfinite(row["dist_sample_gap_s"]) and row["dist_sample_gap_s"] > DIST_GAP_S:

@@ -10,61 +10,28 @@ _meta.json na GCP 2 XII 2026): ich punkty k6 mogą istnieć, ale przebieg jest d
 Wypisuje tabele i zapisuje <results>/<env>/<seria>_saturation_<tag>_windows.csv (okna; t0 = początek okna w czasie
 uniksowym, do zestawienia z docker stats i vmstat w sat_bottleneck.py) oraz _summary.csv (przebiegi);
 dla konfiguracji innej niż C0 nazwy mają dopisek _<konfiguracja> (np. ..._O1_ramp_C2_summary.csv).
-Pamięć: jeden plik punktów na raz, tylko wiersze *_req_duration, porcjami (durations); największa rampa < 1 GB RAM.
+Pamięć: jeden plik punktów na raz, tylko wiersze *_req_duration, porcjami (points.latency_rows); największa rampa < 1 GB RAM.
 """
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from points import latency_rows  # noqa: E402
+
 RESULTS = Path(__file__).resolve().parent.parent / "results"
 WIN = 10
 NSUS = 3
 
 
-DURATION_METRICS = ("http_req_duration", "grpc_req_duration")
-CHUNK = 1_000_000
-
-
-def durations(path):
-    """Czasy żądań z <wynik>_points.csv.gz: DataFrame t (int64, s), ms (float32), ok (bool).
-
-    Pamięć: plik rampy REST O1 (27 min, ~16 000 RPS) to ~530 MB gz i ~150 mln wierszy wszystkich metryk; wczytanie
-    go w całości jako napisy zajmowało kilkanaście GB (WSL padł 4 XII 2026). Dlatego gzip -dc | grep zostawia tylko
-    wiersze *_req_duration (ok. 1/12 pliku), a pandas czyta je porcjami po CHUNK wierszy, z 5 kolumn, od razu
-    w typach liczbowych. Zostaje ~13 bajtów na żądanie (~170 MB dla największej rampy).
-    """
-    cols = ["metric_name", "timestamp", "metric_value", "expected_response", "status"]
-    pat = "^(metric_name|" + "|".join(DURATION_METRICS) + "),"
-    zcat = subprocess.Popen(["gzip", "-dc", str(path)], stdout=subprocess.PIPE)
-    grep = subprocess.Popen(["grep", "-E", pat], stdin=zcat.stdout, stdout=subprocess.PIPE)
-    zcat.stdout.close()
-    parts = []
-    try:
-        for c in pd.read_csv(grep.stdout, usecols=cols, chunksize=CHUNK, dtype={"metric_name": "category",
-                             "timestamp": "int64", "metric_value": "float32", "expected_response": "category",
-                             "status": "category"}, keep_default_na=False):
-            ok = (c.expected_response.astype(str) == "true") | \
-                 ((c.metric_name.astype(str) == "grpc_req_duration") & (c.status.astype(str) == "0"))
-            parts.append(pd.DataFrame({"t": c.timestamp.to_numpy(), "ms": c.metric_value.to_numpy(), "ok": ok.to_numpy()}))
-    finally:
-        grep.stdout.close()
-        rc_grep, rc_zcat = grep.wait(), zcat.wait()
-    if rc_zcat != 0 or rc_grep not in (0, 1):
-        raise RuntimeError(f"{path}: gzip -dc kod {rc_zcat}, grep kod {rc_grep}")
-    if not parts:
-        return pd.DataFrame({"t": np.array([], "int64"), "ms": np.array([], "float32"), "ok": np.array([], bool)})
-    return pd.concat(parts, ignore_index=True)
-
-
 def windows(path):
     """Okna WIN s od pierwszego żądania: rps, ok_frac, p50, p95 (z poprawnych) i t0 (początek okna, czas uniksowy)."""
-    d = durations(path)
+    d = latency_rows(path)
     t_min = int(d.t.min())
-    d["w"] = (d.t - t_min) // WIN * WIN
+    d["w"] = ((d.t - t_min) // WIN * WIN).astype("int64")
     rows = {}
     for w, x in d.groupby("w", sort=True):
         ms = x.ms.to_numpy()[x.ok.to_numpy()].astype("float64")
