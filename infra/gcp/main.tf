@@ -97,6 +97,12 @@ resource "google_compute_instance_iam_member" "admin" {
   zone          = var.zone
   role          = "roles/compute.instanceAdmin.v1"
   member        = "serviceAccount:${google_service_account.bench.email}"
+  # Powiązanie IAM na poziomie maszyny ginie razem z maszyną, a instance_name (stała nazwa) się nie zmienia, więc bez
+  # tego wymiana maszyn (np. SPOT <-> STANDARD: preemptible wymusza nową maszynę) zostawiłaby nowe maszyny bez uprawnień
+  # do zatrzymania siebie i drugiej maszyny (skrypt zamknięcia generatora, strażnik serwera), a plan by tego nie pokazał.
+  lifecycle {
+    replace_triggered_by = [google_compute_instance.server.id, google_compute_instance.generator.id]
+  }
 }
 
 # ---------------- kubełek na wyniki (kopia z generatora; laptop może być uśpiony) ----------------
