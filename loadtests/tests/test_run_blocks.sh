@@ -195,6 +195,19 @@ check "gcp_b_mini: 9 przebiegów, 1 powt., oś 60/120/90 s, osobny katalog t_bmi
 argv gcp_b RATES=loadtests/rates_nosat.env; rc=$?
 check "gcp_b bez SAT: zła definicja (kod 2)" 2 $rc
 
+# --- wznowienie po wywłaszczeniu spot (ta sama komenda): przerwany przebieg (pliki bez _meta.json) od nowa, gotowe pominięte
+resume() { # resume <opis> <plik przerwanego przebiegu bez rozszerzenia, względem results/> <blok> [ZMIENNA=wartość ...]
+  local d=$1 f=$2; shift 2
+  argv "$@"; local n; n=$(calls)
+  rm -f "$TMP/results/${f}_meta.json"
+  argv_keep "$@"; local rc=$?
+  check "wznowienie $d: kod 0, 1 z $n przebiegów od nowa (przerwany)" "0 1 1" \
+    "$rc $(calls) $(grep -c -- "-> results/${f}\$" "$TMP/calls.txt")"
+}
+resume "rampy C5" t/seria_a/grpc_O3_ramp_C5_2 gcp_a1 A1_CFGS=C5
+resume "A2 50% (A2_ONLY_REPS)" t/seria_a/rest_O1_C3_2 gcp_a2 A2_CFGS="C0 C3" A2_REPS=2 A2_ONLY_REPS=2
+resume "mini-B" t_bmini/seria_b/graphql_O3_atk6000_C4_1 gcp_b_mini
+
 # --- dogrywka REST O1 z sufitem 18000 (A1_IFACES, A1_OPS); stare rampy z sufitem 12000 do seria_a/ceiling12k/
 D=(A1_IFACES=rest A1_OPS=O1)                  # REST O1 domyślnie 18000 w 27m (A1_REST_O1_MAX/RAMP)
 OLD=(A1_REST_O1_MAX=12000 A1_REST_O1_RAMP=18m)
